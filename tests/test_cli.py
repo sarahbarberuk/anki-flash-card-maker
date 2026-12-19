@@ -82,3 +82,19 @@ def test_lemmas_context_shows_sentence(
     monkeypatch.setattr("sys.stdin", io.StringIO("Мы стали делать замок"))
     assert main(["lemmas", "--context"]) == 0
     assert "    Мы стали делать замок" in capsys.readouterr().out
+
+
+def test_lemmas_drops_names_unless_kept(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("Дональд Трамп в США"))
+    assert main(["lemmas"]) == 0
+    out = capsys.readouterr().out
+    assert "сша" in out
+    assert "дональд" not in out
+    assert "трамп" not in out
+    monkeypatch.setattr("sys.stdin", io.StringIO("Дональд Трамп в США"))
+    assert main(["lemmas", "--keep-names"]) == 0
+    out = capsys.readouterr().out
+    assert "дональд" in out
+    assert "трамп" in out

@@ -40,3 +40,21 @@ def test_irregular_form_maps_to_lemma(lemmatizer: Lemmatizer) -> None:
 
 def test_capitalised_input(lemmatizer: Lemmatizer) -> None:
     assert lemmatizer.parse("Делать").lemmas == {"делать"}
+
+
+@pytest.mark.parametrize("word", ["Дональд", "Трамп", "Эпштейн", "Тодд", "Бланш", "Иванович"])
+def test_people_names_are_flagged(lemmatizer: Lemmatizer, word: str) -> None:
+    assert lemmatizer.parse(word).is_person_name
+
+
+@pytest.mark.parametrize("word", ["США", "ФБР", "конгресс", "Москва", "стали", "замок"])
+def test_abbreviations_places_and_ordinary_words_are_not_flagged(
+    lemmatizer: Lemmatizer, word: str
+) -> None:
+    assert not lemmatizer.parse(word).is_person_name
+
+
+def test_tied_top_parses_count(lemmatizer: Lemmatizer) -> None:
+    # Тодд has 15 parses tied at the top score; only some are Name, and the first is not.
+    cand = lemmatizer.parse("Тодд")
+    assert cand.is_person_name

@@ -36,3 +36,14 @@ def test_stopwords_match_lemmas() -> None:
     assert is_stopword("Всё")
     assert is_stopword("весь")
     assert not is_stopword("делать")
+
+
+def test_person_names_are_dropped_by_default(lemmatizer: Lemmatizer) -> None:
+    text = "Дональд Трамп и Эпштейн обсудили конгресс в США."
+    keys = [e.key for e in extract_lemmas(text, lemmatizer)]
+    assert keys == ["обсудить", "конгресс", "сша"]
+
+
+def test_keep_names_keeps_them(lemmatizer: Lemmatizer) -> None:
+    keys = [e.key for e in extract_lemmas("Дональд Трамп", lemmatizer, keep_names=True)]
+    assert keys == ["дональд", "трамп"]

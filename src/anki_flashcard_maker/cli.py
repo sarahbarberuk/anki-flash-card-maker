@@ -49,7 +49,7 @@ def _format_entry(entry: Entry) -> str:
 
 def _cmd_lemmas(args: argparse.Namespace) -> int:
     text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
-    entries = extract_lemmas(text, keep_stopwords=args.keep_stopwords)
+    entries = extract_lemmas(text, keep_stopwords=args.keep_stopwords, keep_names=args.keep_names)
     for entry in entries:
         print(_format_lemma(entry, context=args.context))
     return 0
@@ -86,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("lemmas", help="list lemma candidates for Russian text (stdin or FILE)")
     p.add_argument("file", nargs="?", help="text file; reads stdin if omitted")
     p.add_argument("--keep-stopwords", action="store_true", help="do not filter stopwords")
+    p.add_argument("--keep-names", action="store_true", help="do not filter people's names")
     p.add_argument("--context", action="store_true", help="show the first sentence of each lemma")
     p.set_defaults(func=_cmd_lemmas)
 

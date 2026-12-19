@@ -42,6 +42,7 @@ def extract_lemmas(
     lemmatizer: Lemmatizer | None = None,
     *,
     keep_stopwords: bool = False,
+    keep_names: bool = False,
 ) -> list[LemmaEntry]:
     """Return one entry per distinct lemma key, in order of first appearance."""
     lem = lemmatizer or Lemmatizer()
@@ -49,6 +50,8 @@ def extract_lemmas(
     for token in extract_words(text):
         cand = lem.parse(token.surface)
         if not cand.options:
+            continue
+        if cand.is_person_name and not keep_names:
             continue
         if not keep_stopwords and all(is_stopword(lemma) for lemma in cand.lemmas):
             continue

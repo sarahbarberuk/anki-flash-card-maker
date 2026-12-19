@@ -129,10 +129,12 @@ data, so they take priority over the LLM sentences of phase 2 (CLAUDE.md data ru
 Found 2026-12-19 by running `ankimaker lemmas` on a sample sentence. They are recorded here
 and left alone for now.
 
-1. **Proper names and abbreviations become candidates.** Трамп, США and ФБР each come out as
-   a lemma (`трамп`, `сша`, `фбр`), because pymorphy3 parses them as words. A learner card for
-   them is rarely wanted, and Wiktionary may have no entry or an unrelated one (трамп is a
-   different word in Russian Wiktionary than the surname).
+1. **Abbreviations become candidates, and the name filter has false positives.** People's
+   names (Трамп, Тодд, Эпштейн) are now dropped by default (D22), but abbreviations such as
+   США and ФБР are kept as lemmas (`сша`, `фбр`), and Wiktionary may have no entry for them.
+   The name filter also drops some ordinary words whose top pymorphy3 reading is a name:
+   1,227 of 49,532 common Wiktionary words (кит, лев, мороз, лава, джем, бор). `--keep-names`
+   turns it off.
 2. **Stopwords with a rare alternative reading slip through.** The filter drops a word only if
    all its lemma options are stopwords (D6), so a rare extra reading keeps it in: для
    (also длить, a gerund, score 0.00), может (also a conjunction reading, 0.05), уже (also уж
