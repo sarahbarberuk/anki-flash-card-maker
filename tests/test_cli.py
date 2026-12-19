@@ -10,13 +10,6 @@ from anki_flashcard_maker.cli import main
 FIXTURE = Path(__file__).parent / "fixtures" / "kaikki_sample.jsonl"
 
 
-@pytest.fixture(scope="module")
-def db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    path = tmp_path_factory.mktemp("cli") / "ru.sqlite"
-    assert main(["build-db", str(FIXTURE), "--out", str(path)]) == 0
-    return path
-
-
 def test_lemmas_from_stdin(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -98,3 +91,32 @@ def test_lemmas_drops_names_unless_kept(
     out = capsys.readouterr().out
     assert "дональд" in out
     assert "трамп" in out
+
+
+def test_deck(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    text = tmp_path / "t.txt"
+    text.write_text("Мы стали делать замок. Кошка идёт.", encoding="utf-8")
+    out = tmp_path / "out.apkg"
+    assert main(["deck", str(text), "-o", str(out), "--db", str(db_path)]) == 0
+    captured = capsys.readouterr()
+    assert out.is_file()
+    assert f"Wrote 4 notes to {out} (2 tagged ambiguous)" in captured.out
+    assert "Skipped 1 words with no Wiktionary entry: кошка" in captured.err
+
+
+def test_deck_nothing_to_write(
+    tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = tmp_path / "t.txt"
+    text.write_text("Кошка.", encoding="utf-8")
+    out = tmp_path / "out.apkg"
+    assert main(["deck", str(text), "-o", str(out), "--db", str(db_path)]) == 1
+    assert not out.exists()
+    assert "no notes" in capsys.readouterr().err
+
+
+def test_deck_missing_db(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    text = tmp_path / "t.txt"
+    text.write_text("Пять.", encoding="utf-8")
+    assert main(["deck", str(text), "--db", str(tmp_path / "none.sqlite")]) == 1
+    assert "build-db" in capsys.readouterr().err

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Turn Russian text into Anki flashcards for beginners"
 requires-python = ">=3.12"
 dependencies = [
+    "genanki>=0.13.1",
     "pymorphy3>=2.0",
     "pymorphy3-dicts-ru>=2.4",
 ]
@@ -36,7 +37,7 @@ ignore = [
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["pymorphy3", "pymorphy3.*"]
+module = ["pymorphy3", "pymorphy3.*", "genanki", "genanki.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

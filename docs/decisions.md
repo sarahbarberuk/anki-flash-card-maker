@@ -22,6 +22,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** `venv` + pip on the system Python 3.10. Poetry.
 
 ## D4. Keep ambiguous lemmas unresolved in phase 1
+- **Status:** Superseded by D24 until phase 3 (AI), when the LLM resolves ambiguity again.
 - **Date:** 2026-12-19
 - **Decision:** A word counts as ambiguous when pymorphy3's parses give more than one *distinct* lemma (стали → стать / сталь). Every option is kept along with its sentence, and phase 2's LLM chooses between them. Several parses of the same lemma (замок) are not ambiguous.
 - **Why:** Ambiguous cases are resolved by an LLM using context. Guessing by pymorphy's score would quietly pick the wrong word.
@@ -52,6 +53,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** Hand-written minimal JSON (risks testing against a shape the real data doesn't have).
 
 ## D9. The TTS provider is undecided
+- **Status:** Phase number changed by D23: TTS is now phase 4.
 - **Date:** 2026-12-19
 - **Decision:** The roadmap and docs say "a TTS service (provider to be decided)". No provider-specific secrets are named.
 - **Why:** The choice is deferred to phase 3.
@@ -131,6 +133,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **To check first:** the current Vercel Hobby function and bundle size limits. The built database is 16.5 MB (measured 2026-12-19), far smaller than the dump, so the local DB may well fit.
 
 ## D21. Phase 2 example sentences: Wiktionary first, AI as a fallback
+- **Note:** Phase number changed by D23: example sentences are now phase 3.
 - **Date:** 2026-12-19
 - **Status:** Proposed. To confirm with the learner before phase 2 is built.
 - **Decision:**
@@ -148,3 +151,62 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Why:** A name is rarely worth a card for a beginner, and Wiktionary has no useful entry for most surnames. pymorphy3's tags are the only signal available without a name list.
 - **Known cost:** pymorphy3 ranks a name reading highly for some ordinary words. Over 49,532 lowercase common words from the Wiktionary DB, 1,227 are dropped (863 if only the single first parse counted), for example кит, лев, мороз, лава, джем and бор. `--keep-names` is the escape. A word list of the false positives, or running the check after phase 2 resolves the reading from context (as for D4), could cut these.
 - **Alternatives:** Looking only at the first parse (misses Тодд). Dropping a word if any parse is a name (far more false positives). A list of known names (needs maintenance and misses new ones). Letting the LLM decide in phase 2 (costs tokens for a cheap local check).
+
+## D23. Roadmap reordered: Wiktionary-only .apkg export comes before AI and audio
+- **Date:** 2026-12-19
+- **Decision:** The phases are now: 1 CLI and database (done), 2 `.apkg` export with genanki
+  using Wiktionary data only, 3 AI (resolving ambiguous lemmas, example sentences), 4 audio as
+  an extension, 5 the web app. Where earlier entries (D4, D9, D13, D21, D22) say "phase 2" for
+  the LLM, read phase 3; "phase 3" for TTS, read phase 4.
+- **Why:** The learner can study real cards today. Wiktionary already gives stress, glosses,
+  aspect partners and etymology, which is enough for a useful card; AI and audio add to it later.
+- **Alternatives:** Keep AI as phase 2 (no cards until the LLM work is done). Build audio
+  before AI.
+
+## D24. Until phase 3, ambiguous words take pymorphy3's top-scored reading
+- **Date:** 2026-12-19
+- **Status:** Temporary. Supersedes D4 until phase 3.
+- **Decision:** In the `deck` command, a word with several lemma options uses the option with
+  the highest summed score (the first option). Its note is tagged `ambiguous` so the learner
+  can find and check these cards. After choosing, the word is merged into the note of the same
+  lemma (D5's combined key is kept only for the `lemmas` command), and it is dropped if the
+  chosen lemma is a stopword (so для, может and уже no longer slip through, data-notes issue 2).
+  If the chosen lemma has no Wiktionary entry, the word is skipped and listed (D26); the next
+  option is not tried.
+- **Why:** Cards are wanted before the LLM exists. The top reading is right for most words
+  (стали → стать), and the tag keeps the guess visible instead of silent, which was D4's worry.
+- **Alternatives:** Drop ambiguous words (loses common words such as стали). One note per
+  option (adds cards for words that are not in the text, such as сталь). Fall back to the next
+  option when the top one has no entry (more logic for a temporary rule).
+
+## D25. `ankimaker deck`: one note type, one note per lemma, stable IDs
+- **Date:** 2026-12-19
+- **Decision:** `ankimaker deck [FILE] [-o OUT] [--deck-name NAME] [--db PATH]` writes an
+  `.apkg` with genanki. There is one note type ("ankimaker Russian") with one card. The front is
+  the stressed lemma. The back shows, only when present: glosses, part of speech (with aspect),
+  aspect partners, the forms seen and the source sentence (form in bold), etymology text, oldest
+  ancestor, PIE forms and en/fr/de cognates. Homographs and POS splits of the same lemma go on
+  one note: the front joins their distinct stressed forms (за́мок / замо́к), leaving out an
+  unmarked form when a marked form of the same word is there (ста́ть, not ста́ть / стать, since
+  the monosyllabic noun стать has no mark). Each field groups its content under each entry's
+  stressed form and part of speech, and the separate part-of-speech field is left empty because
+  the headings already name it. The model ID is a fixed constant, the deck ID is derived from
+  the deck name, and each note's GUID comes from its lemma, so importing a new deck updates
+  existing cards rather than duplicating them. Ancestor and cognate languages are shown by name
+  for a short list of known codes and as the raw Wiktionary code otherwise. All text is
+  HTML-escaped. The back ends with a small "Wiktionary, CC BY-SA 4.0" line for attribution.
+- **Why:** One note per lemma is a data rule. Separate fields (not one pre-rendered back) keep
+  the cards editable in Anki and let the template hide empty fields. Stable IDs make repeated
+  imports safe. genanki is the standard library for writing `.apkg` files.
+- **Alternatives:** Writing Anki's SQLite by hand (fragile). A CSV for Anki's importer (no
+  styling or note type, and the learner must map fields). One pre-rendered Back field (simpler,
+  but cannot be edited per field). Random IDs per run (duplicate cards on re-import).
+
+## D26. Lemmas with no Wiktionary entry get no card and are listed
+- **Date:** 2026-12-19
+- **Decision:** When the chosen lemma has no entry in the database, no note is made. The
+  `deck` command prints these words on stderr after writing the deck.
+- **Why:** Every field on a card must come from Wiktionary (data rules); a card with only the
+  bare word is not useful. Listing them lets the learner add them by hand.
+- **Alternatives:** A card with only the lemma. Filling the card from the LLM (breaks the
+  Wiktionary-first rule, and there is no LLM until phase 3).

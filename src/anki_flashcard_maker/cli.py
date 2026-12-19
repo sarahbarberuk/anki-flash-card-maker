@@ -1,4 +1,4 @@
-"""The `ankimaker` command line: lemmas, build-db and lookup."""
+"""The `ankimaker` command line: lemmas, build-db, lookup and deck."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from anki_flashcard_maker.apkg import write_apkg
+from anki_flashcard_maker.notes import build_notes
 from anki_flashcard_maker.pipeline import LemmaEntry, extract_lemmas
 from anki_flashcard_maker.wiktionary.load import build_db
 from anki_flashcard_maker.wiktionary.lookup import DEFAULT_DB_PATH, WiktionaryDB
@@ -79,6 +81,29 @@ def _cmd_lookup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_deck(args: argparse.Namespace) -> int:
+    text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
+    lemmas = extract_lemmas(text, keep_stopwords=args.keep_stopwords, keep_names=args.keep_names)
+    try:
+        with WiktionaryDB(Path(args.db)) as db:
+            notes, skipped = build_notes(lemmas, db)
+    except FileNotFoundError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    if skipped:
+        print(
+            f"Skipped {len(skipped)} words with no Wiktionary entry: {', '.join(skipped)}",
+            file=sys.stderr,
+        )
+    if not notes:
+        print("error: no notes to write", file=sys.stderr)
+        return 1
+    count = write_apkg(notes, Path(args.out), args.deck_name)
+    ambiguous = sum(n.ambiguous for n in notes)
+    print(f"Wrote {count} notes to {args.out} ({ambiguous} tagged ambiguous)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ankimaker", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -99,6 +124,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("word")
     p.add_argument("--db", default=str(DEFAULT_DB_PATH), help="database path")
     p.set_defaults(func=_cmd_lookup)
+
+    p = sub.add_parser("deck", help="write an Anki .apkg for Russian text (stdin or FILE)")
+    p.add_argument("file", nargs="?", help="text file; reads stdin if omitted")
+    p.add_argument("-o", "--out", default="ankimaker.apkg", help="output .apkg path")
+    p.add_argument("--deck-name", default="Russian", help="Anki deck name")
+    p.add_argument("--db", default=str(DEFAULT_DB_PATH), help="database path")
+    p.add_argument("--keep-stopwords", action="store_true", help="do not filter stopwords")
+    p.add_argument("--keep-names", action="store_true", help="do not filter people's names")
+    p.set_defaults(func=_cmd_deck)
     return parser
 
 
