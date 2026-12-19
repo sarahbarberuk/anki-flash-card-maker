@@ -308,8 +308,10 @@ def iter_entries(jsonl: Path) -> Iterator[Entry]:
 
 
 def schema_sql() -> str:
-    return resources.files("anki_flashcard_maker.wiktionary").joinpath("schema.sql").read_text(
-        encoding="utf-8"
+    return (
+        resources.files("anki_flashcard_maker.wiktionary")
+        .joinpath("schema.sql")
+        .read_text(encoding="utf-8")
     )
 
 
@@ -382,4 +384,3 @@ def build_db(jsonl: Path, out: Path) -> int:
     con.close()
     tmp.replace(out)
     return count
-
