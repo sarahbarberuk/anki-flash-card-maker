@@ -79,3 +79,47 @@ Full reasoning is in `docs/decisions.md` (D15 to D18).
   adverb) each carry en `know` and de `kennen`.
 - Homographs (за́мок / замо́к) are separate entries with their own etymology, and a third
   замок entry (a verb form) is form-of only and is skipped.
+
+## Stress marks on monosyllables (expected behaviour)
+
+Wiktionary does not mark stress on one-syllable words, so the noun and adverb знать are stored
+as `знать`, while the verb is `зна́ть` (the verb has a marked infinitive form). This is correct:
+stress is never guessed (CLAUDE.md data rules), and a one-vowel word has only one place for it.
+Of 3,082 single-word entries with exactly one vowel, 2,716 have no mark. Missing marks are not
+only a monosyllable matter, though: 930 entries with two or more vowels also have none (for
+example козел, белый, вертолет), so a card must cope with an unmarked word of any length.
+
+## Open finding: cognates named in the text but not in a `cog` template
+
+Checked 2026-12-19. The знать text says "English know, kenning, canny", but only `know` is
+extracted. Cause: the entry's `etymology_templates` hold a single English `cog` template
+(`know`). `kenning` and `canny` appear only in `etymology_text` and in `etymology_links` (as
+`kenning#English` and `canny#English`), with no template of their own. The loader reads only
+`cog` templates (D15), so it never sees them. This is not a bug in the template reading: the
+data simply lacks the structure.
+
+Scale, over the 331 entries with text and an English `cog` template: 56 also link to at least
+one English term that has no `cog` template (знать x3, спать: hypnosis and somnolent, стена:
+stain). Not fixed yet. Options for later: read English terms from `etymology_links` (but a
+link can also be a non-cognate English gloss, so it needs a check against the text's
+"Cognates include" sentence), or leave it, since the text itself still reaches the card whole.
+
+## Usage examples (`senses[].examples`)
+
+Counted 2026-12-19 over the raw dump with a simple filter: Russian entries whose senses are
+not all `form_of`/`alt_of` (59,659 entries; the loader's count is 62,507, so its rule is a
+little different). The loader does not store examples yet.
+
+| Kind (`type`) | Examples | Entries | With stress mark | With English translation | With both |
+|---|---|---|---|---|---|
+| All | 28,315 | 15,267 | 26,345 (14,241) | 25,763 (14,337) | 24,038 (13,396) |
+| `example` (short usage example) | 19,119 | 9,208 | 18,366 (8,889) | 18,619 (9,086) | 17,915 (8,772) |
+| `quotation` (with a source `ref`) | 7,773 | 6,880 | 6,660 (5,990) | 7,115 (6,318) | 6,114 (5,507) |
+| No `type` | 1,423 | 473 | 1,319 (414) | 29 (22) | 9 (7) |
+
+Brackets show entries. So about a quarter of usable entries (15,267 of 59,659) have any
+example, and about 9,200 have a short `example`. Stress is a combining acute accent (U+0301) in
+`text`; the translation is `english` or `translation`. Quotations carry `ref` (7,764 of 7,773),
+`example` items almost never do (4). The untyped items are mostly text-only (collocations and
+the like): nearly all are stressed but only 29 have a translation. Examples are Wiktionary
+data, so they take priority over the LLM sentences of phase 2 (CLAUDE.md data rules).
