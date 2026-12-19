@@ -35,7 +35,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 
 ## D6. Use a hand-curated stopword list, matched on the lemma
 - **Date:** 2026-12-19
-- **Decision:** A frozenset in `stopwords.py` of about 150 very common function words (pronouns, prepositions, conjunctions, particles, быть), checked against lemmas. A candidate is dropped only if *all* of its lemma options are stopwords. `--keep-stopwords` turns the filter off.
+- **Decision:** A frozenset in `stopwords.py` of about 100 very common function words (pronouns, prepositions, conjunctions, particles, быть), checked against lemmas. A candidate is dropped only if *all* of its lemma options are stopwords. `--keep-stopwords` turns the filter off.
 - **Why:** The list is small, can be reviewed, and has no extra dependency. Matching on the lemma catches every inflected form.
 - **Alternatives:** NLTK's Russian stopword list (an extra dependency, and it includes words a beginner should still learn). Cutting off by frequency.
 
@@ -74,3 +74,77 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Status:** Open.
 - **Question:** Should homographs that share a spelling but differ in stress and meaning (за́мок "castle" / замо́к "lock") get one note or two?
 - **Current behaviour:** One note per lemma, with both entries as separate senses (see D7). The database keeps them as separate rows.
+
+## D13. Keep rare pymorphy3 parses such as замок → замокнуть
+- **Date:** 2026-12-19
+- **Decision:** No score threshold is applied to pymorphy3 parses. замок is ambiguous between замок and замокнуть (past tense, score 0.14), just as стали is between стать and сталь (сталь scores 0.025). Both are passed to the LLM to resolve from the sentence (D4).
+- **Why:** No single threshold separates real ambiguities from rare readings: the rare reading of замок outscores the genuine сталь reading of стали. A threshold would either drop сталь or keep замокнуть.
+- **Alternatives:** A score threshold. Filter lemma options against the Wiktionary DB (not useful here, since замокнуть is a real word). Prefer nouns over verbs (arbitrary).
+
+## D14. The fixture also covers знать, пять and the form-of entry стали
+- **Date:** 2026-12-19
+- **Decision:** `tests/fixtures/kaikki_sample.jsonl` holds every Russian line for стать, сталь, стали, делать, сделать, идти, пойти, использовать, замок, знать and пять (18 lines, copied unmodified from the dump by `scripts/make_fixture.py`).
+- **Why:** знать has English and German cognates and пять has a French one, so cognate extraction is tested on real data. стали, the замок verb and the пять verb are form-of-only entries, so the loader's skip rule is tested too.
+- **Alternatives:** Hand-written cognate templates (breaks D8). Testing against the full dump (too big for CI, and D8 says tests never need it).
+
+## D15. Store structured etymology from etymology_templates: en/fr/de cognates, PIE forms, oldest ancestor
+- **Date:** 2026-12-19
+- **Decision:** Alongside `etymology_text`, the loader stores three things read from the entry's `etymology_templates`, and only for entries that also have `etymology_text`:
+  - **Cognates** (`etymology_cognate`): `cog` templates whose language code is exactly `en`, `fr` or `de`, with the term, alt form, transliteration and gloss as given. Old/Middle English or German (`ang`, `gmh`, `goh`) and `noncog` are not included.
+  - **PIE forms** (`pie_form`): a `root` template with source `ine-pro` (kind `root`; several roots may follow in args 3, 4, …), and the `ine-pro` term of an `inh`/`inh+`/`der`/`bor`/`bor+` template whose first arg is `ru` (kind `chain`, e.g. *ǵnéh₃t for знать). Both kinds are kept because they differ: the root is *ǵneh₃-, the chain form is the reconstructed word.
+  - **Oldest ancestor** (`entry.ancestor_lang`, `ancestor_term`): of the `inh`/`inh+`/`der`/`bor`/`bor+` templates from `ru`, the one with the oldest stage, ranked ine-pro > ine-bsl-pro/ine-sla-pro > sla-pro > orv/cu/zle-ort > any other language. A tie goes to the template listed first, because side notes (идти's *šьdlъ) come after the main chain. The language is stored as Wiktionary's code, not a guessed name.
+- **Why:** Etymology is only ever what Wiktionary states (data rules), so nothing is inferred and an entry without `etymology_text` gets no structured etymology (one entry in the dump had cognate templates but no text, so this rule drops it). Full-dump counts: of 62,507 entries, 43,727 have etymology text, 1,257 have a PIE form (839 root, 678 chain), 13,093 have an ancestor (669 of them PIE) and 509 have an en/fr/de cognate (329 en, 176 de, 77 fr).
+- **Alternatives:** Using only the `root` template (misses PIE words that appear only in the chain). Taking the last template in the chain as the oldest (wrong for идти). Showing all cognate languages (only en/fr/de are useful to a beginner Russian learner). Parsing `etymology_text` with regexes (fragile, and the templates are structured).
+
+## D16. Headword stress, aspect and aspect partners come from `forms` tags
+- **Date:** 2026-12-19
+- **Decision:** The stressed form is the first `forms[]` item tagged `canonical`; if there is none (the verb стать), the current infinitive (not `dated`/`obsolete`) of the same word; otherwise the plain word. Verb aspect comes from that form's tags (both tags → `biaspectual`), falling back to the `impf`/`pf` text in `head_templates`. A partner is a form tagged only `perfective` or `imperfective` (plus `suppletive`/`semelfactive`) that is not the headword itself. `etymology_number` is read from a string ("1") as well as an int. Each sense keeps the last item of `glosses` (the specific sub-sense).
+- **Why:** These are the shapes found in the real dump. Stress is never guessed: a word with no marked form stays unmarked.
+- **Alternatives:** Reading the aspect only from `head_templates` text (works, but the tags are structured). Joining parent and child glosses ("parent: child"), which wastes the five-gloss limit on repeats.
+
+## D17. Lookup reads a database opened read-only; ёж joins the fixture
+- **Date:** 2026-12-19
+- **Decision:** `WiktionaryDB` opens the SQLite file with `mode=ro` and raises `FileNotFoundError` (pointing at `build-db`) when it is missing. `lookup()` rebuilds the same `Entry` records the loader parses, in dump order. ёж is added to the fixture (19 lines, 15 usable entries; extends D14) so the ё/е match is tested on a real word.
+- **Why:** Lookup never needs to write, and `sqlite3.connect` on a missing path would silently create an empty database. Returning the same `Entry` type from parser and lookup lets a test check the round trip.
+- **Alternatives:** A writable connection (risk of altering the data). A separate lookup record type (duplicates fields).
+
+## D18. Strip the "Etymology tree" page diagram from etymology_text
+- **Date:** 2026-12-19
+- **Decision:** `strip_etymology_tree` removes the diagram that the Wiktionary page UI leaves inside `etymology_text`: from a line that is exactly `Etymology tree` through the last `Russian <word>` line before the first prose line (a line of 7+ words, or one starting with an opener such as Inherited/Borrowed/From). Text before the diagram is kept. If no clean end is found the text is left unchanged.
+- **Why:** The diagram is page chrome ("Etymology tree", "▲", lines like `Polish zamekbor.`), not etymology prose, and would show on a card. It affects 196 entries (e.g. the first замок noun). 192 are stripped. Four are left as they are because there is no clean boundary: Азербайджан, and смотреть, католик and Кюрасао where the prose is glued onto the last diagram line. Nothing else in the text is changed (no entry without the marker is touched), and no text is rewritten, so the rule that etymology comes only from `etymology_text` still holds.
+- **Alternatives:** Leaving the artifact in (shows junk). Cutting everything up to "Inherited/Borrowed/From" (would also cut real prose that starts differently, such as "с- (s-) + …"). Splitting the glued lines by guessing (the user asked for only the UI text to be removed). Rebuilding the text from the templates (would invent wording).
+- **Not handled:** two entries start with a "PIE word" box before the diagram. It is also page UI, but it is outside the diagram, so it stays.
+
+## D19. CLI: three subcommands on argparse, text output only
+- **Date:** 2026-12-19
+- **Decision:** `ankimaker` has `lemmas [FILE] [--keep-stopwords]` (stdin if no file), `build-db JSONL [--out PATH]` and `lookup WORD [--db PATH]`, built on the standard library's `argparse`. `lemmas` prints one line per candidate (ambiguous ones flagged with every option and score), and adds the first sentence only with `--context`. `lookup` prints every entry for the lemma with glosses, aspect partners, etymology and structured etymology. A missing dump, a missing database or an unknown word prints an error to stderr and exits 1. `main(argv)` returns the exit code so tests call it directly.
+- **Why:** No dependency is needed for three commands, and plain text is enough to inspect phase 1 data. `lookup` shows only what is stored, so no field is guessed or filled in.
+- **Alternatives:** click or typer (an extra dependency for little gain). JSON output (not needed until a later phase consumes it).
+
+## D20. Open question: how phase 5 gets Wiktionary data on Vercel Hobby
+- **Date:** 2026-12-19
+- **Status:** Open. Decide when phase 5 starts, once the hosting size limits are checked.
+- **Question:** The full database (62,507 entries, built from a 948 MB dump) may not fit in a Vercel Hobby function bundle. Which of these should phase 5 use?
+  - **Local DB:** ship `data/ru_wiktionary.sqlite` with the backend. Simplest, and lookups stay offline, but it depends on the bundle size limit.
+  - **Trimmed DB:** build a smaller database (for example only lemmas that fit a frequency list, or without glosses and etymology fields we don't show) and ship that.
+  - **Per-word fetch from kaikki:** fetch each word from kaikki.org when needed. Nothing large to host, but it adds network latency and a runtime dependency on a third-party site, and it needs the same parsing code applied to one word's lines.
+- **To check first:** the current Vercel Hobby function and bundle size limits. The built database is 16.5 MB (measured 2026-12-19), far smaller than the dump, so the local DB may well fit.
+
+## D21. Phase 2 example sentences: Wiktionary first, AI as a fallback
+- **Date:** 2026-12-19
+- **Status:** Proposed. To confirm with the learner before phase 2 is built.
+- **Decision:**
+  - For each sense, use Wiktionary's short usage example when one exists: a `senses[].examples` item with `type` "example" that has a stress mark and an English translation. Quotations (`type` "quotation") are skipped.
+  - Only when a sense has no such example, ask the LLM (Haiku) for a sentence, kept to basic vocabulary a beginner knows.
+  - An AI sentence shows no stress marks, because stress comes only from Wiktionary (data rules). It is labelled unverified, so the learner can tell it from Wiktionary data.
+  - The card also shows the original sentence from the source text, as in D11.
+- **Why:** Wiktionary takes priority over the LLM, which only fills gaps (data rules). Short examples are the better fit for a beginner: of the usable entries, about 9,200 have a short example, and 17,915 of the 19,119 short examples have both stress and a translation (docs/data-notes.md). Quotations are longer and carry a source reference. AI sentences can be wrong, and stress marks the LLM adds would be guesses, so they are left off and labelled.
+- **Alternatives:** AI sentences for every card (breaks the Wiktionary-first rule, and costs tokens for no gain where a good example exists). Including quotations (long, literary, hard for a beginner). Adding stress marks to AI sentences with a tool such as a stress dictionary (a guess, against the stress rule). Showing only the source sentence and no example (loses the sense-specific illustration).
+- **To confirm:** whether the learner finds the short Wiktionary examples easy enough, whether the "unverified" label is wanted, and what counts as basic vocabulary (a word list, or the LLM's judgement).
+
+## D22. Drop people's names, keep abbreviations and places
+- **Date:** 2026-12-19
+- **Decision:** A word is dropped when a top-scoring pymorphy3 parse is tagged `Name`, `Surn` or `Patr` (Дональд, Трамп, Эпштейн, Тодд, Бланш, Иван, Иванович). Parses that tie for the top score all count, because Тодд has 15 parses at 0.067 and its first one is not a name. Abbreviations and places (США, ФБР, Москва) and ordinary nouns (конгресс) are kept. `--keep-names` turns the filter off. The check runs before the stopword filter and ahead of ambiguity: if the top reading is a name, the word is dropped even when it has another lemma option. D19's `lemmas` command gains the flag.
+- **Why:** A name is rarely worth a card for a beginner, and Wiktionary has no useful entry for most surnames. pymorphy3's tags are the only signal available without a name list.
+- **Known cost:** pymorphy3 ranks a name reading highly for some ordinary words. Over 49,532 lowercase common words from the Wiktionary DB, 1,227 are dropped (863 if only the single first parse counted), for example кит, лев, мороз, лава, джем and бор. `--keep-names` is the escape. A word list of the false positives, or running the check after phase 2 resolves the reading from context (as for D4), could cut these.
+- **Alternatives:** Looking only at the first parse (misses Тодд). Dropping a word if any parse is a name (far more false positives). A list of known names (needs maintenance and misses new ones). Letting the LLM decide in phase 2 (costs tokens for a cheap local check).

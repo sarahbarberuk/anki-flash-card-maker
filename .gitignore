@@ -9,3 +9,6 @@ dist/
 data/raw/
 *.sqlite
 *.sqlite-journal
+
+# Scratch input text for trying the lemmas command
+text.txt
