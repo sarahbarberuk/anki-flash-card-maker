@@ -114,3 +114,18 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Why:** The diagram is page chrome ("Etymology tree", "▲", lines like `Polish zamekbor.`), not etymology prose, and would show on a card. It affects 196 entries (e.g. the first замок noun). 192 are stripped. Four are left as they are because there is no clean boundary: Азербайджан, and смотреть, католик and Кюрасао where the prose is glued onto the last diagram line. Nothing else in the text is changed (no entry without the marker is touched), and no text is rewritten, so the rule that etymology comes only from `etymology_text` still holds.
 - **Alternatives:** Leaving the artifact in (shows junk). Cutting everything up to "Inherited/Borrowed/From" (would also cut real prose that starts differently, such as "с- (s-) + …"). Splitting the glued lines by guessing (the user asked for only the UI text to be removed). Rebuilding the text from the templates (would invent wording).
 - **Not handled:** two entries start with a "PIE word" box before the diagram. It is also page UI, but it is outside the diagram, so it stays.
+
+## D19. CLI: three subcommands on argparse, text output only
+- **Date:** 2026-12-19
+- **Decision:** `ankimaker` has `lemmas [FILE] [--keep-stopwords]` (stdin if no file), `build-db JSONL [--out PATH]` and `lookup WORD [--db PATH]`, built on the standard library's `argparse`. `lemmas` prints one block per candidate (ambiguous ones flagged with every option and score, plus the first sentence). `lookup` prints every entry for the lemma with glosses, aspect partners, etymology and structured etymology. A missing dump, a missing database or an unknown word prints an error to stderr and exits 1. `main(argv)` returns the exit code so tests call it directly.
+- **Why:** No dependency is needed for three commands, and plain text is enough to inspect phase 1 data. `lookup` shows only what is stored, so no field is guessed or filled in.
+- **Alternatives:** click or typer (an extra dependency for little gain). JSON output (not needed until a later phase consumes it).
+
+## D20. Open question: how phase 5 gets Wiktionary data on Vercel Hobby
+- **Date:** 2026-12-19
+- **Status:** Open. Decide when phase 5 starts, once the hosting size limits are checked.
+- **Question:** The full database (62,507 entries, built from a 948 MB dump) may not fit in a Vercel Hobby function bundle. Which of these should phase 5 use?
+  - **Local DB:** ship `data/ru_wiktionary.sqlite` with the backend. Simplest, and lookups stay offline, but it depends on the bundle size limit.
+  - **Trimmed DB:** build a smaller database (for example only lemmas that fit a frequency list, or without glosses and etymology fields we don't show) and ship that.
+  - **Per-word fetch from kaikki:** fetch each word from kaikki.org when needed. Nothing large to host, but it adds network latency and a runtime dependency on a third-party site, and it needs the same parsing code applied to one word's lines.
+- **To check first:** the current Vercel Hobby function and bundle size limits. The built database is 16.5 MB (measured 2026-12-19), far smaller than the dump, so the local DB may well fit.
