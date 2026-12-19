@@ -101,3 +101,9 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Decision:** The stressed form is the first `forms[]` item tagged `canonical`; if there is none (the verb стать), the current infinitive (not `dated`/`obsolete`) of the same word; otherwise the plain word. Verb aspect comes from that form's tags (both tags → `biaspectual`), falling back to the `impf`/`pf` text in `head_templates`. A partner is a form tagged only `perfective` or `imperfective` (plus `suppletive`/`semelfactive`) that is not the headword itself. `etymology_number` is read from a string ("1") as well as an int. Each sense keeps the last item of `glosses` (the specific sub-sense).
 - **Why:** These are the shapes found in the real dump. Stress is never guessed: a word with no marked form stays unmarked.
 - **Alternatives:** Reading the aspect only from `head_templates` text (works, but the tags are structured). Joining parent and child glosses ("parent: child"), which wastes the five-gloss limit on repeats.
+
+## D17. Lookup reads a database opened read-only; ёж joins the fixture
+- **Date:** 2026-12-19
+- **Decision:** `WiktionaryDB` opens the SQLite file with `mode=ro` and raises `FileNotFoundError` (pointing at `build-db`) when it is missing. `lookup()` rebuilds the same `Entry` records the loader parses, in dump order. ёж is added to the fixture (19 lines, 15 usable entries; extends D14) so the ё/е match is tested on a real word.
+- **Why:** Lookup never needs to write, and `sqlite3.connect` on a missing path would silently create an empty database. Returning the same `Entry` type from parser and lookup lets a test check the round trip.
+- **Alternatives:** A writable connection (risk of altering the data). A separate lookup record type (duplicates fields).

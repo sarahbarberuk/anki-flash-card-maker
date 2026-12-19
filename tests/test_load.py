@@ -22,7 +22,7 @@ def find(entries: list[Entry], word: str, pos: str | None = None) -> list[Entry]
 
 
 def test_form_of_only_entries_are_skipped(entries: list[Entry]) -> None:
-    assert len(entries) == 14  # 18 fixture lines minus стали x2, замок verb, пять verb
+    assert len(entries) == 15  # 19 fixture lines minus стали x2, замок verb, пять verb
     assert find(entries, "стали") == []
     assert find(entries, "замок", "verb") == []
     assert all(e.glosses for e in entries)
@@ -199,10 +199,10 @@ def test_parse_entry_caps_glosses_at_five_and_skips_form_of_senses() -> None:
 
 def test_build_db_writes_all_tables(tmp_path: Path) -> None:
     out = tmp_path / "ru.sqlite"
-    assert build_db(FIXTURE, out) == 14
+    assert build_db(FIXTURE, out) == 15
     assert not out.with_name("ru.sqlite.tmp").exists()
     with sqlite3.connect(out) as con:
-        assert con.execute("SELECT COUNT(*) FROM entry").fetchone() == (14,)
+        assert con.execute("SELECT COUNT(*) FROM entry").fetchone() == (15,)
         assert con.execute(
             "SELECT COUNT(*) FROM entry e WHERE NOT EXISTS "
             "(SELECT 1 FROM sense s WHERE s.entry_id = e.id)"
