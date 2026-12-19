@@ -117,7 +117,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 
 ## D19. CLI: three subcommands on argparse, text output only
 - **Date:** 2026-12-19
-- **Decision:** `ankimaker` has `lemmas [FILE] [--keep-stopwords]` (stdin if no file), `build-db JSONL [--out PATH]` and `lookup WORD [--db PATH]`, built on the standard library's `argparse`. `lemmas` prints one block per candidate (ambiguous ones flagged with every option and score, plus the first sentence). `lookup` prints every entry for the lemma with glosses, aspect partners, etymology and structured etymology. A missing dump, a missing database or an unknown word prints an error to stderr and exits 1. `main(argv)` returns the exit code so tests call it directly.
+- **Decision:** `ankimaker` has `lemmas [FILE] [--keep-stopwords]` (stdin if no file), `build-db JSONL [--out PATH]` and `lookup WORD [--db PATH]`, built on the standard library's `argparse`. `lemmas` prints one line per candidate (ambiguous ones flagged with every option and score), and adds the first sentence only with `--context`. `lookup` prints every entry for the lemma with glosses, aspect partners, etymology and structured etymology. A missing dump, a missing database or an unknown word prints an error to stderr and exits 1. `main(argv)` returns the exit code so tests call it directly.
 - **Why:** No dependency is needed for three commands, and plain text is enough to inspect phase 1 data. `lookup` shows only what is stored, so no field is guessed or filled in.
 - **Alternatives:** click or typer (an extra dependency for little gain). JSON output (not needed until a later phase consumes it).
 

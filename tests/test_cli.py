@@ -28,6 +28,7 @@ def test_lemmas_from_stdin(
     assert "сталь" in out
     assert "делать" in out
     assert "замок" in out
+    assert "    Мы стали" not in out  # sentence hidden by default
     heads = [line for line in out.splitlines() if not line.startswith(" ")]
     assert not any(h.startswith("мы") for h in heads)  # stopword dropped
 
@@ -73,3 +74,11 @@ def test_lookup_unknown_word(db_path: Path, capsys: pytest.CaptureFixture[str]) 
 def test_lookup_missing_db(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["lookup", "замок", "--db", str(tmp_path / "none.sqlite")]) == 1
     assert "build-db" in capsys.readouterr().err
+
+
+def test_lemmas_context_shows_sentence(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("Мы стали делать замок"))
+    assert main(["lemmas", "--context"]) == 0
+    assert "    Мы стали делать замок" in capsys.readouterr().out
