@@ -41,6 +41,47 @@ def _text(value: object) -> str | None:
     return None
 
 
+_TREE_MARKER = "Etymology tree"
+_OPENERS = (
+    "Inherited|Borrowed|From|Learned|Derived|Univerbation|Ultimately|Calque|Compound|Blend"
+    "|Unknown|Uncertain|Perhaps|Possibly|Probably|Originally|First|Cognate|Doublet|Reborrowed"
+    "|Semi-learned|Coined|Back-formation|Clipping|Abbreviation|Onomatopoeic"
+)
+_PROSE_START = re.compile(rf"^({_OPENERS})\b")
+_PROSE_INSIDE = re.compile(rf"\s({_OPENERS})\b")
+
+
+def strip_etymology_tree(text: str) -> str:
+    """Remove the "Etymology tree" diagram that the Wiktionary page UI leaves in
+    `etymology_text` (docs/decisions.md D18). Nothing else is touched.
+
+    The diagram starts at a line that is exactly "Etymology tree" and ends at the last
+    "Russian <word>" line before the first prose line. If no such end is found the
+    text is returned unchanged rather than cutting at a guess.
+    """
+    lines = text.split("\n")
+    if _TREE_MARKER not in lines:
+        return text
+    start = lines.index(_TREE_MARKER)
+    prose = next(
+        (
+            i
+            for i in range(start + 1, len(lines))
+            if len(lines[i].split()) >= 7 or _PROSE_START.match(lines[i])
+        ),
+        len(lines),
+    )
+    # A diagram's last line is "Russian <word>"; if prose is glued on, it is not a clean end.
+    ends = [
+        i
+        for i in range(start + 1, prose)
+        if lines[i].startswith("Russian ") and not _PROSE_INSIDE.search(lines[i])
+    ]
+    if not ends:
+        return text
+    return "\n".join(lines[:start] + lines[ends[-1] + 1 :]).strip()
+
+
 def _etymology_number(value: object) -> int | None:
     """kaikki writes this as a string ("1"); accept an int too."""
     if isinstance(value, int) and not isinstance(value, bool):
@@ -234,7 +275,8 @@ def parse_entry(raw: Json) -> Entry | None:
         return None
     forms = _dicts(raw.get("forms"))
     stressed, own_tags = _own_form(forms, word)
-    etymology_text = _text(raw.get("etymology_text"))
+    raw_text = _text(raw.get("etymology_text"))
+    etymology_text = _text(strip_etymology_tree(raw_text)) if raw_text else None
     # Structured etymology only where Wiktionary also gives etymology_text.
     templates = _dicts(raw.get("etymology_templates")) if etymology_text else []
     return Entry(

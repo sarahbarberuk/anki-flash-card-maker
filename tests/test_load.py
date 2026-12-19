@@ -6,7 +6,12 @@ from typing import Any
 
 import pytest
 
-from anki_flashcard_maker.wiktionary.load import build_db, iter_entries, parse_entry
+from anki_flashcard_maker.wiktionary.load import (
+    build_db,
+    iter_entries,
+    parse_entry,
+    strip_etymology_tree,
+)
 from anki_flashcard_maker.wiktionary.models import Ancestor, AspectPartner, Cognate, Entry, PieForm
 
 FIXTURE = Path(__file__).parent / "fixtures" / "kaikki_sample.jsonl"
@@ -67,6 +72,41 @@ def test_zamok_homographs_are_two_entries_with_different_etymology(entries: list
     assert castle.etymology_text != lock.etymology_text
     assert "Polish" in (castle.etymology_text or "")
     assert "Proto-Slavic" in (lock.etymology_text or "")
+
+
+def test_etymology_tree_diagram_is_stripped_from_real_entry(entries: list[Entry]) -> None:
+    castle, _ = find(entries, "замок", "noun")
+    assert castle.etymology_text is not None
+    assert "Etymology tree" not in castle.etymology_text
+    assert castle.etymology_text.startswith("Borrowed from Polish zamek")
+    assert all("Etymology tree" not in (e.etymology_text or "") for e in entries)
+
+
+def test_strip_etymology_tree_removes_only_the_diagram() -> None:
+    text = (
+        "Etymology tree\nProto-Slavic *x\nOld East Slavic х (x)\nRussian х\n"
+        "Inherited from Old East Slavic х."
+    )
+    assert strip_etymology_tree(text) == "Inherited from Old East Slavic х."
+    # a compound's diagram has several Russian lines; the last one ends it
+    compound = "Etymology tree\nRussian с- (s-)\nRussian спутник\nFrom с- (s-) + пу́тник (pútnik)."
+    assert strip_etymology_tree(compound) == "From с- (s-) + пу́тник (pútnik)."
+
+
+def test_strip_etymology_tree_keeps_text_around_the_diagram() -> None:
+    text = "PIE word\n *h₁en\nEtymology tree\nRussian в\nInherited from Old East Slavic въ (vŭ)."
+    assert strip_etymology_tree(text) == "PIE word\n *h₁en\nInherited from Old East Slavic въ (vŭ)."
+
+
+def test_strip_etymology_tree_leaves_unclear_text_unchanged() -> None:
+    plain = "Inherited from Proto-Slavic *dělati (“to do”)."
+    assert strip_etymology_tree(plain) == plain
+    # prose glued to the last diagram line: no clean boundary, so no cut
+    glued = "Etymology tree\nLatin catholicusbor.\nRussian католик Borrowed from German Katholik."
+    assert strip_etymology_tree(glued) == glued
+    # the words "Etymology tree" inside a sentence are not the diagram
+    inline = "See the Etymology tree on the page."
+    assert strip_etymology_tree(inline) == inline
 
 
 def test_cognates_only_en_fr_de(entries: list[Entry]) -> None:
