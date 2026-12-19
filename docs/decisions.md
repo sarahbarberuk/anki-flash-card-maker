@@ -35,7 +35,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 
 ## D6. Use a hand-curated stopword list, matched on the lemma
 - **Date:** 2026-12-19
-- **Decision:** A frozenset in `stopwords.py` of about 150 very common function words (pronouns, prepositions, conjunctions, particles, быть), checked against lemmas. A candidate is dropped only if *all* of its lemma options are stopwords. `--keep-stopwords` turns the filter off.
+- **Decision:** A frozenset in `stopwords.py` of about 100 very common function words (pronouns, prepositions, conjunctions, particles, быть), checked against lemmas. A candidate is dropped only if *all* of its lemma options are stopwords. `--keep-stopwords` turns the filter off.
 - **Why:** The list is small, can be reviewed, and has no extra dependency. Matching on the lemma catches every inflected form.
 - **Alternatives:** NLTK's Russian stopword list (an extra dependency, and it includes words a beginner should still learn). Cutting off by frequency.
 
@@ -74,3 +74,9 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Status:** Open.
 - **Question:** Should homographs that share a spelling but differ in stress and meaning (за́мок "castle" / замо́к "lock") get one note or two?
 - **Current behaviour:** One note per lemma, with both entries as separate senses (see D7). The database keeps them as separate rows.
+
+## D13. Keep rare pymorphy3 parses such as замок → замокнуть
+- **Date:** 2026-12-19
+- **Decision:** No score threshold is applied to pymorphy3 parses. замок is ambiguous between замок and замокнуть (past tense, score 0.14), just as стали is between стать and сталь (сталь scores 0.025). Both are passed to the LLM to resolve from the sentence (D4).
+- **Why:** No single threshold separates real ambiguities from rare readings: the rare reading of замок outscores the genuine сталь reading of стали. A threshold would either drop сталь or keep замокнуть.
+- **Alternatives:** A score threshold. Filter lemma options against the Wiktionary DB (not useful here, since замокнуть is a real word). Prefer nouns over verbs (arbitrary).
