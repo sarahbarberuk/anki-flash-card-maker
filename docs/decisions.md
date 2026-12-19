@@ -80,3 +80,9 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Decision:** No score threshold is applied to pymorphy3 parses. замок is ambiguous between замок and замокнуть (past tense, score 0.14), just as стали is between стать and сталь (сталь scores 0.025). Both are passed to the LLM to resolve from the sentence (D4).
 - **Why:** No single threshold separates real ambiguities from rare readings: the rare reading of замок outscores the genuine сталь reading of стали. A threshold would either drop сталь or keep замокнуть.
 - **Alternatives:** A score threshold. Filter lemma options against the Wiktionary DB (not useful here, since замокнуть is a real word). Prefer nouns over verbs (arbitrary).
+
+## D14. The fixture also covers знать, пять and the form-of entry стали
+- **Date:** 2026-12-19
+- **Decision:** `tests/fixtures/kaikki_sample.jsonl` holds every Russian line for стать, сталь, стали, делать, сделать, идти, пойти, использовать, замок, знать and пять (18 lines, copied unmodified from the dump by `scripts/make_fixture.py`).
+- **Why:** знать has English and German cognates and пять has a French one, so cognate extraction is tested on real data. стали, the замок verb and the пять verb are form-of-only entries, so the loader's skip rule is tested too.
+- **Alternatives:** Hand-written cognate templates (breaks D8). Testing against the full dump (too big for CI, and D8 says tests never need it).
