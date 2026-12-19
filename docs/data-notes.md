@@ -123,3 +123,22 @@ example, and about 9,200 have a short `example`. Stress is a combining acute acc
 `example` items almost never do (4). The untyped items are mostly text-only (collocations and
 the like): nearly all are stressed but only 29 have a translation. Examples are Wiktionary
 data, so they take priority over the LLM sentences of phase 2 (CLAUDE.md data rules).
+
+## Known issues in lemma extraction (not fixed)
+
+Found 2026-12-19 by running `ankimaker lemmas` on a sample sentence. They are recorded here
+and left alone for now.
+
+1. **Proper names and abbreviations become candidates.** Трамп, США and ФБР each come out as
+   a lemma (`трамп`, `сша`, `фбр`), because pymorphy3 parses them as words. A learner card for
+   them is rarely wanted, and Wiktionary may have no entry or an unrelated one (трамп is a
+   different word in Russian Wiktionary than the surname).
+2. **Stopwords with a rare alternative reading slip through.** The filter drops a word only if
+   all its lemma options are stopwords (D6), so a rare extra reading keeps it in: для
+   (also длить, a gerund, score 0.00), может (also a conjunction reading, 0.05), уже (also уж
+   and узкий) and вероятно (adverb, adjective, conjunction). They show up as ambiguous
+   candidates. They could be re-filtered after phase 2's LLM resolves the ambiguity (D4), when
+   the intended lemma is known and can be checked against the stopword list.
+3. **Fixed phrases are split.** Each word is handled alone, so вряд ли and несмотря на are not
+   found as phrases. вряд and несмотря come out as separate candidates (ли and на are dropped
+   as stopwords), and neither word is meaningful alone.
