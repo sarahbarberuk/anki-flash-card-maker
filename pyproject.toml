@@ -1,0 +1,40 @@
+[project]
+name = "anki-flashcard-maker"
+version = "0.1.0"
+description = "Turn Russian text into Anki flashcards for beginners"
+requires-python = ">=3.12"
+dependencies = [
+    "pymorphy3>=2.0",
+    "pymorphy3-dicts-ru>=2.4",
+]
+
+[project.scripts]
+ankimaker = "anki_flashcard_maker.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/anki_flashcard_maker"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Cyrillic text is intentional
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["pymorphy3", "pymorphy3.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
