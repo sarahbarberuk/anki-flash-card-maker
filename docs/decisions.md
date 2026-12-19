@@ -129,3 +129,15 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   - **Trimmed DB:** build a smaller database (for example only lemmas that fit a frequency list, or without glosses and etymology fields we don't show) and ship that.
   - **Per-word fetch from kaikki:** fetch each word from kaikki.org when needed. Nothing large to host, but it adds network latency and a runtime dependency on a third-party site, and it needs the same parsing code applied to one word's lines.
 - **To check first:** the current Vercel Hobby function and bundle size limits. The built database is 16.5 MB (measured 2026-12-19), far smaller than the dump, so the local DB may well fit.
+
+## D21. Phase 2 example sentences: Wiktionary first, AI as a fallback
+- **Date:** 2026-12-19
+- **Status:** Proposed. To confirm with the learner before phase 2 is built.
+- **Decision:**
+  - For each sense, use Wiktionary's short usage example when one exists: a `senses[].examples` item with `type` "example" that has a stress mark and an English translation. Quotations (`type` "quotation") are skipped.
+  - Only when a sense has no such example, ask the LLM (Haiku) for a sentence, kept to basic vocabulary a beginner knows.
+  - An AI sentence shows no stress marks, because stress comes only from Wiktionary (data rules). It is labelled unverified, so the learner can tell it from Wiktionary data.
+  - The card also shows the original sentence from the source text, as in D11.
+- **Why:** Wiktionary takes priority over the LLM, which only fills gaps (data rules). Short examples are the better fit for a beginner: of the usable entries, about 9,200 have a short example, and 17,915 of the 19,119 short examples have both stress and a translation (docs/data-notes.md). Quotations are longer and carry a source reference. AI sentences can be wrong, and stress marks the LLM adds would be guesses, so they are left off and labelled.
+- **Alternatives:** AI sentences for every card (breaks the Wiktionary-first rule, and costs tokens for no gain where a good example exists). Including quotations (long, literary, hard for a beginner). Adding stress marks to AI sentences with a tool such as a stress dictionary (a guess, against the stress rule). Showing only the source sentence and no example (loses the sense-specific illustration).
+- **To confirm:** whether the learner finds the short Wiktionary examples easy enough, whether the "unverified" label is wanted, and what counts as basic vocabulary (a word list, or the LLM's judgement).
