@@ -238,11 +238,14 @@ Newest entries go at the bottom. A decision that changes later is marked superse
     example's English translation, then the attribution line.
   - **Answer:** the first gloss of each entry, shortened, in entry order, joined by " / ",
     identical strings once. Shortening (changed 2026-12-23, after the first test deck): remove a
-    leading bracketed qualifier ("(figuratively) "), cut at the first ":" or " (", trim; if
+    leading bracketed qualifier ("(figuratively) "), cut at the first ":", " (" or ",", trim; if
     nothing is left, keep the original gloss; then remove a leading "to ". Examples: находить →
-    "find", за́мок / замо́к → "castle / lock", знать → "know / nobility, noble people / it seems,
-    then". Before this change the whole first gloss was used, which gave answers such as "know:
-    to be familiar with or accustomed to a person, place, or thing". The full glosses are still
+    "find", за́мок / замо́к → "castle / lock", знать → "know / nobility / it seems", отсрочить →
+    "postpone". Before this change the whole first gloss was used, which gave answers such as
+    "know: to be familiar with or accustomed to a person, place, or thing". The comma cut was
+    added the same day, at the learner's request, after synonym lists such as "postpone, to
+    delay, to defer, to adjourn, to respite" still made answers long; it trades "nobility, noble
+    people" for "nobility". The full glosses are still
     shown in the Etymology section, so cutting the answer loses nothing; it only removes words,
     never adds any.
   - **Fields:** `Lemma, PosBadge, AspectPair, PresentForms, Example, ExampleTranslation, Answer,
@@ -259,9 +262,9 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Why:** The learner asked for this layout, modelled on a card they already use. Showing the
   conjugation and an example on the front gives context without giving the meaning away; the
   meanings and word parts sit behind the collapsed section so they don't crowd the answer.
-- **Alternatives (answer):** The whole first gloss (too long, e.g. знать). Cutting at the first
-  comma as well (would lose "nobility, noble people"). A hand-written list of short answers
-  (not Wiktionary data).
+- **Alternatives (answer):** The whole first gloss (too long, e.g. знать). Cutting only at ":"
+  and " (" (kept long synonym lists). A hand-written list of short answers (not Wiktionary
+  data).
 - **Alternatives (layout):** Keeping D25's field-per-section back (the learner's design replaces it). A
   `{{FrontSide}}` back (the answer sits between the front's dashed lines, so the back re-renders
   the face instead). Raw data fields with formatting in the template (Anki templates cannot loop

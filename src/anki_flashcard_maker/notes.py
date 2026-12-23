@@ -250,12 +250,12 @@ def choose_example(entries: Iterable[Entry]) -> Example | None:
 
 
 _LEADING_QUALIFIER = re.compile(r"^\([^)]*\)\s*")
-_ANSWER_CUT = re.compile(r":| \(")
+_ANSWER_CUT = re.compile(r":| \(|,")
 
 
 def shorten_gloss(gloss: str) -> str:
     """A gloss cut down for the answer (D27): a leading bracketed qualifier removed, then
-    everything from the first ":" or " (" dropped, then trimmed. If nothing is left, the
+    everything from the first ":", " (" or "," dropped, then trimmed. If nothing is left, the
     original gloss is kept. A leading "to " is removed either way."""
     short = _ANSWER_CUT.split(_LEADING_QUALIFIER.sub("", gloss), maxsplit=1)[0].strip()
     return (short or gloss).removeprefix("to ")
