@@ -20,7 +20,7 @@ from anki_flashcard_maker.audio.client import (
     TTSRefused,
     TTSRequestFailed,
 )
-from anki_flashcard_maker.audio.phonemes import AZURE_PHONES, azure_ipa
+from anki_flashcard_maker.audio.phonemes import AZURE_PHONES, VOWELS, azure_ipa
 from anki_flashcard_maker.audio.ssml import Clip, phoneme_body, text_body
 from anki_flashcard_maker.audio.synth import CharBudget, Pacer, minimum_seconds, synthesize
 from anki_flashcard_maker.wiktionary.load import iter_entries
@@ -62,6 +62,30 @@ def test_every_fixture_word_converts_to_known_phones() -> None:
     for ipa in converted.values():
         assert ipa is not None
         assert re.fullmatch(rf"(?:ˈ|\.|{phone})+", ipa)
+
+
+def test_every_syllable_is_dotted_and_the_stress_mark_opens_one() -> None:
+    """Azure's rule for ipa: a stress mark before a syllable works only if all of the word's
+    syllables are marked; otherwise the syllable before the mark is stressed."""
+    words = [(e.stressed, e.ipa) for e in iter_entries(FIXTURE)]
+    words.append(("сего́дня", ("[sʲɪˈvodʲnʲə]",)))
+    for stressed, ipas in words:
+        ipa = azure_ipa(stressed, ipas)
+        assert ipa is not None
+        syllables = ipa.split(".")
+        assert all(sum(c in VOWELS for c in s) == 1 for s in syllables), ipa
+        assert all("ˈ" not in s[1:] for s in syllables), ipa
+        assert ipa.count("ˈ") == (1 if len(syllables) > 1 else 0), ipa
+
+
+def test_exact_ssml_for_a_stressed_word() -> None:
+    ipa = azure_ipa("замо́к", ["[zɐˈmok]"])
+    assert ipa is not None
+    assert Clip(VOICE, phoneme_body("замок", ipa)).ssml == (
+        '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ru-RU">'
+        '<voice name="ru-RU-SvetlanaNeural">'
+        '<phoneme alphabet="ipa" ph="zʌ.ˈmɔk">замок</phoneme></voice></speak>'
+    )
 
 
 def test_ssml_is_escaped_and_markup_is_billed() -> None:
