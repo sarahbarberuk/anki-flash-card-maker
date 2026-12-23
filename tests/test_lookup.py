@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from anki_flashcard_maker.wiktionary.load import build_db, iter_entries
-from anki_flashcard_maker.wiktionary.lookup import WiktionaryDB
+from anki_flashcard_maker.wiktionary.lookup import OutdatedDatabaseError, WiktionaryDB
 from anki_flashcard_maker.wiktionary.models import Ancestor, AspectPartner, Cognate, PieForm
 
 FIXTURE = Path(__file__).parent / "fixtures" / "kaikki_sample.jsonl"
@@ -81,3 +81,17 @@ def test_lookup_round_trips_new_fields(db: WiktionaryDB) -> None:
     assert verb.components == ("на-", "ходи́ть")
     assert verb.present_forms is not None
     assert verb.raw_glosses[1] == "(figuratively) to think, to consider"
+
+
+def test_database_without_pronunciations_is_outdated(db_path: Path, tmp_path: Path) -> None:
+    import shutil
+    import sqlite3
+
+    old = tmp_path / "old.sqlite"
+    shutil.copy(db_path, old)
+    con = sqlite3.connect(old)
+    con.execute("DROP TABLE pronunciation")
+    con.commit()
+    con.close()
+    with pytest.raises(OutdatedDatabaseError, match="run build-db again"):
+        WiktionaryDB(old)

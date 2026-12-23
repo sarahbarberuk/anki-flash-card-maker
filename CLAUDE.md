@@ -22,9 +22,15 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
   `ambiguous` (D24). Words with no Wiktionary entry get no card; they are listed instead.
 - AI calls are batched, every valid result is cached locally, each run has a hard call cap, and
   tests never call the real API (D34).
+- Audio stress comes from Wiktionary's IPA (D36, D37), never from guessed spelling rules. Clips are
+  cached, each run has a character cap (D39), and tests never call Azure.
+- Don't change the note type's ID, fields or template name: existing cards would lose their review
+  progress (D40). Check with `uv run --group integration pytest tests/test_reimport.py`.
+- After changing the card template, run the browser tests too: `uv run --group integration pytest`
+  runs everything. CI does the same and fails on any skipped test (D43).
 
 ## Secrets
-- Secrets (ANTHROPIC_API_KEY, TTS service credentials, app password) live in `.env` only.
+- Secrets (ANTHROPIC_API_KEY, AZURE_SPEECH_KEY, app password) live in `.env` only.
   `.env` is gitignored; commit `.env.example` with empty values. Never log secrets.
 
 ## Design decisions
@@ -35,8 +41,8 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 ## Roadmap
 1. Python CLI: tokenize, lemmatize (pymorphy3), filter stopwords, dedupe; kaikki → SQLite. (done)
 2. .apkg export via genanki, Wiktionary data only (no AI, no audio): `ankimaker deck`. (done)
-3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences.  ← current
-4. Audio via a TTS service (provider to be decided), as an extension.
+3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences. (done)
+4. Audio via Azure Speech (free F0 tier).  ← current
 5. Next.js + FastAPI on Vercel Hobby: password login, daily card limit.
 
 ## Data

@@ -54,7 +54,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** Hand-written minimal JSON (risks testing against a shape the real data doesn't have).
 
 ## D9. The TTS provider is undecided
-- **Status:** Phase number changed by D23: TTS is now phase 4.
+- **Status:** Superseded by D36 (Azure Speech). Phase number changed by D23: TTS is now phase 4.
 - **Date:** 2026-12-19
 - **Decision:** The roadmap and docs say "a TTS service (provider to be decided)". No provider-specific secrets are named.
 - **Why:** The choice is deferred to phase 3.
@@ -444,3 +444,187 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   note in case sources are mixed again later.
 - **Alternatives:** Adding fields only when each phase needs them (one more note-type change).
   Leaving the source out (no record of where a sentence came from).
+
+## D37. Word pronunciation comes from Wiktionary's IPA
+- **Date:** 2026-12-23
+- **Decision:** The loader stores each entry's `sounds[].ipa` verbatim, in listed order, in a new
+  `pronunciation` table (`Entry.ipa`, shown by `ankimaker lookup`). An item with a tag or a note is
+  skipped, because those mark regional, dated, proscribed or casual pronunciations (знать also
+  lists a Belarusian one). A database without the table gives an error asking for `build-db`.
+  Full dump, 2026-12-23: 59,909 of 62,507 entries have at least one (62,040 in all).
+- **Why:** Speech needs the right stress (за́мок / замо́к), and stress is never guessed (data
+  rules). Wiktionary's IPA states it, and also covers words not said as spelled (сего́дня with
+  /v/, что with /ʂ/).
+- **Alternatives:** Spelling-to-IPA rules over the stressed form (our own guesswork for irregular
+  words). Storing the regional variants too (nothing uses them).
+
+## D36. Audio comes from Azure Speech, with stress set by IPA phonemes
+- **Date:** 2026-12-23
+- **Status:** Partly confirmed by ear, see D41. Supersedes D9.
+- **Decision:** Speech is made by Azure Speech (free F0 tier) through its REST API, using the standard
+  library's `urllib`, as 24 kHz 48 kbit/s mono MP3. `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` are read
+  at run time from the environment or `.env`; the key is never logged, and redirects are refused so
+  it cannot reach another host. The default voice is `ru-RU-SvetlanaNeural`.
+  - **Stress:** a word is sent as `<phoneme alphabet="ipa">`, using Wiktionary's IPA (D37) mapped to
+    the phones Azure documents for ru-RU (ɐ→ʌ, e→ɛ, o/ɵ→ɔ, æ→a, ʊ/ʉ→u, ɫ→l; long consonants
+    other than щ shortened; optional sounds in brackets dropped) with every syllable dotted. It is used only if every
+    phone is in Azure's table and the syllable count and stress agree with the stressed spelling.
+    Otherwise the plain word is sent and the voice chooses. This gives an IPA for 95% of single-word
+    nouns, verbs, adjectives and adverbs in the full DB (48,854 of 51,380).
+  - **`ankimaker audio-sample`** reads words and sentences three ways (plain, U+0301 mark, IPA) with one
+    or more voices, by default Svetlana and Dmitry, so the learner can judge before any deck is made.
+- **Why:** F0 is free and has Russian neural voices. Microsoft documents a ru-RU phone set but says
+  nothing about stress marks in Russian text; one third-party project (github.com/gdainti/ru-stress-ipa)
+  reports, by ear, that Azure ignores U+0301 and follows dotted IPA. An unknown phone makes Azure
+  reject the request, hence the strict check.
+- **Alternatives:** U+0301 in the text (reported ignored). A custom lexicon (must be hosted at a public URL).
+  The Azure Speech SDK (a large native dependency for one HTTP call).
+
+## D39. Audio cost controls: a file cache, a character cap and pacing
+- **Status:** The wait after HTTP 429 is changed by D47 (at most 120 seconds).
+- **Date:** 2026-12-23
+- **Decision:** Each clip is stored in `data/audio/` (gitignored, `--audio-cache` to move it) under a name
+  that is a hash of the voice, output format and SSML content, so nothing is generated twice and a
+  changed voice or pronunciation gets a new file. Failed or empty replies are not stored.
+  `--max-tts-chars` (default 50,000) is a hard cap per run on characters sent, counted as Azure bills
+  them: everything inside `<voice>`, `<phoneme>` markup included. Retries count again. Requests are
+  paced to F0's 20 per 60 seconds; HTTP 429 is retried twice, waiting as long as Azure asks. A used-up
+  quota, a refusal or an unreachable service stops the run's requests. `--dry-run` shows what would be sent.
+- **Why:** F0 allows 500,000 characters a month; the default cap is a tenth of that. The cap is per run:
+  the tool does not track the monthly total.
+- **Alternatives:** Counting only spoken letters (undercounts: a phoneme-tagged word is about 55
+  characters). No pacing, relying on 429 retries (slower and wasteful). Tracking the month's total locally
+  (would miss use from elsewhere; Azure's portal shows it).
+
+## D38. What WordAudio and SentenceAudio contain
+- **Status:** The `[sound:…]` tags are superseded by D42 (used only with `--autoplay`). The rest stands.
+- **Date:** 2026-12-23
+- **Decision:**
+  - **WordAudio:** `[sound:…]` tags for the spoken forms, in card order. For a verb: the first
+    imperfective, then the first perfective form (as in the aspect line, whichever aspect the card is
+    for); one tag if it is biaspectual or has no partner. Then every other headword form not said yet, so
+    a homograph note says each (за́мок, замо́к). Each form is sent as IPA (D36) from the Wiktionary
+    entry with that same stressed form. A word of several syllables without a usable IPA is sent plain and
+    listed as "the voice chose the stress".
+  - **SentenceAudio:** the example sentence as plain text; the voice chooses all of its stress.
+  - Play buttons follow the lemma and the sentence, front and back, and are hidden when there is no audio.
+  - Audio is on by default; `--no-audio` turns it off. With no key and uncached clips the command exits 1.
+    If some clips cannot be made, the deck is still written and those notes are listed.
+- **Why:** The learner asked for both aspects in one field. Example sentences carry no stress marks
+  (data rules), and IPA inside a sentence has not been checked by ear.
+- **Open:** a homograph in a sentence (замок) may be read with the wrong stress. Giving that word the IPA of the
+  meaning the sentence was written for (D33) would fix it, once samples 07 and 08 are judged.
+- **Alternatives:** Every aspect partner (some verbs have several; long autoplay). One file with both
+  forms (cannot be replayed separately).
+
+## D40. The note type keeps its ID when audio is added
+- **Date:** 2026-12-23
+- **Decision:** `MODEL_ID` 1734598203 and the name "(v3)" stay. Only the card HTML and CSS changed; the
+  field list, field order and template name did not, and a test pins them.
+- **Why:** Anki's importer compares note types by their fields and templates' identities, not by the template
+  HTML. If those match, a newer import replaces the HTML and CSS, and updates notes with the same GUID
+  without touching their cards. Checked with Anki 26.11's own importer, default options: a deck
+  built by the `main` code, with four reviews done, then re-imported from this branch, gave 0 new notes, 11 of
+  11 updated, one note type, and identical cards and review log, with no full sync forced.
+  `tests/test_reimport.py` repeats this kind of check (`uv run --with anki pytest tests/test_reimport.py`; skipped
+  without Anki's library, which is not a project dependency).
+- **Known cost:** Only notes in the imported file are updated. An import option set to "Never" blocks it.
+  Edits made to the card template in Anki are overwritten. A deck made without audio removes the
+  sound from its notes, so the command warns.
+- **Alternatives:** A new model ID (existing cards would have to be deleted, losing progress).
+
+## D41. The voice is a setting; what has been checked by ear
+- **Date:** 2026-12-23
+- **Decision:** The deck voice is `--voice`, else `AZURE_SPEECH_VOICE` from the environment or `.env`, else
+  `ru-RU-SvetlanaNeural`. The voice is part of the audio file name (D39) but not of the note's GUID, so a deck
+  made with another voice updates the same notes with new files and keeps review progress (tested with Anki's
+  importer, D40). The old voice's files stay in Anki until its Tools → Check Media is used.
+- **Checked:** the project owner, who does not speak Russian, listened to the `ipa` samples of за́мок and
+  замо́к in both voices. за́мок is clearly stressed on the first syllable; замо́к more on the second, with the
+  first still fairly strong. So the IPA method is used for single words.
+- **UNVERIFIED:** the samples of находи́ть, найти́, сего́дня and лёгкий, and all sentences. No Russian speaker has
+  listened yet, and the learner has not chosen a voice.
+- **Also seen:** no `mark` (U+0301) sample was byte-identical to its `plain` one (0 of 14), so the claim in D36
+  that Azure ignores the mark is not confirmed. Marks are not used either way.
+- **Alternatives:** A fixed voice (changing it would need a code edit). Naming files by word only (a new
+  voice would clash with the old files in Anki).
+
+## D42. Audio plays only when its button is clicked
+- **Date:** 2026-12-23
+- **Decision:** Each clip is a whole `<audio src="…" controls preload="none"></audio>` tag in the note's field.
+  A script in the card template replaces each player with a small play button; if scripts do not run,
+  the browser's own player stays. `deck --autoplay` writes `[sound:…]` tags instead, as before. The template is
+  the same for both, and so are the clips, so switching sends nothing to Azure.
+- **Why:** The learner must not have to change Anki's settings, and an `.apkg` cannot safely change them.
+  Anki plays every `[sound:…]` tag by itself but ignores `<audio>`. Anki does count `<audio src>` as a media
+  reference when the whole tag is in the field, so the file is imported and not listed as unused.
+  A real `<button>` with class `tappable` is used because AnkiDroid's reviewer script leaves those alone
+  when a tap would flip the card.
+- **Checked:** With Anki 26.11's importer, the first real deck (71 notes, autoplay) with eight reviews done,
+  re-imported in the new form: 0 new, 71 updated, cards and review log identical, sounds Anki would play by itself
+  156 → 0, the same 154 media files, none unused or missing. `tests/test_reimport.py` repeats this on
+  a small deck. The rendered card was clicked in Qt WebEngine (Anki desktop's engine), Chromium and WebKit:
+  silent until clicked, one clip at a time.
+- **Confirmed on Windows Anki desktop (2026-12-23):** the installed Anki 26.11 (Qt WebEngine 6.11.2) was run on a
+  throwaway copy of the owner's collection. All 8 button clicks on two cards, front and back, played: `play()`
+  succeeded and Windows received sound each time. A first report of "no sound" was the output device:
+  Windows had switched to Bluetooth headphones when they reconnected, which the owner confirmed. No code changed.
+- **UNVERIFIED:** AnkiDroid and AnkiMobile (iPhone) on real devices: whether the buttons play, and whether a tap
+  on one also flips the card. The stress in example sentences (plain text, D38) has not been checked by a
+  Russian speaker either, nor the words listed in D41.
+- **Known cost:** Anki does not see these clips as audio, so its replay key (R), "Replay audio" and
+  auto-advance's "wait for audio" do nothing for them.
+- **Alternatives:** Turning autoplay off in the deck options (a setting, per person). `[sound:…]` with the
+  template hiding it (still plays). Only the file name in the field and the tag in the template (Anki would list the file as unused). Anki's native player without a script (bulky).
+
+## D43. The card script is tested in a browser, and CI runs every test
+- **Date:** 2026-12-23
+- **Decision:** `tests/test_card_browser.py` builds a deck with the real command, renders its card from the
+  `.apkg` and clicks each play button in headless Chromium: silent until clicked, the right clip plays, one at
+  a time. `anki` and `playwright` are in an optional dependency group (`uv run --group integration pytest`).
+  GitHub Actions runs ruff, mypy and the whole suite on each pull request. When `CI` is set, `tests/conftest.py`
+  turns every skip into a failure. The workflow uses no secrets, and tests still cannot reach Azure or Anthropic.
+- **Why:** Deleting `player.play()` from the template passed all the tests, and the Anki import tests were
+  skipped by default, so neither was protected.
+- **Known cost:** The test fills in the template itself, not with Anki's renderer, and Chromium is not AnkiDroid's or
+  AnkiMobile's web view: phones are still unverified (D42).
+- **Alternatives:** Making both packages normal dev dependencies (large downloads for everyone). A list of tests
+  that may not be skipped (a new one could be forgotten).
+
+## D44. No deck is written when the voice is rejected or there is no audio at all
+- **Date:** 2026-12-23
+- **Decision:** `deck` exits 1, writes nothing and leaves an existing file alone if Azure does not have the voice, or
+  if not one clip is available (every request failed, or the character cap allowed none). Azure answers a bad
+  voice and a bad phoneme alike with HTTP 400, so after the first 400 the client reads Azure's list of voices, once per
+  run, and stops sending clips in a voice that is not on it. If only some clips fail, the deck is still written (D38);
+  clips already cached count as available. `audio-sample` still writes the samples of its other voices.
+- **Why:** A mistyped voice gave a silent deck and exit code 0, and importing it would remove the sound from
+  cards already in Anki.
+- **UNVERIFIED:** that Azure answers 400 for an unknown voice, and the list's content for a real key. If either differs,
+  the "not one clip" rule still stops a new voice, since none of its clips are cached.
+- **Alternatives:** Checking the list before every run (a request even when nothing is wrong). A fixed list of voices
+  in the code (goes out of date). Writing no deck if any clip fails (one odd word would block a whole deck).
+
+## D45. A reply cut short is a network error
+- **Date:** 2026-12-23
+- **Decision:** `http.client.HTTPException` (such as `IncompleteRead`) is handled like `OSError`: the run stops sending,
+  keeps the clips already made and says Azure could not be reached.
+- **Why:** It is not an `OSError`, so it ended the command with a traceback and no deck.
+- **Alternatives:** Retrying at once (other network errors do not, and a second run continues from the cache).
+
+## D46. Only MP3 audio is cached or reused
+- **Date:** 2026-12-23
+- **Decision:** A reply is stored only if it is MP3 from start to end: at least two layer III frames, each starting where
+  the last one stops, with only an ID3 tag allowed around them. Cached files get the same check when read; one that
+  fails counts as missing, so it is requested again and replaced. All 200 clips made so far pass.
+- **Why:** Any non-empty reply (a login page, say) was cached for good and packed into decks.
+- **Alternatives:** Checking only the first bytes or the Content-Type (misses a file cut short). Decoding with ffmpeg
+  (a large dependency).
+
+## D47. Waits for the rate limit are capped at two minutes and announced
+- **Date:** 2026-12-23
+- **Decision:** After HTTP 429 the wait is what Retry-After asks, at most 120 seconds, or 60 if it is not given. The
+  command prints the wait before it starts. Two retries, as in D39, whose "waiting as long as Azure asks" this replaces.
+- **Why:** F0's limit is per 60 seconds, so a longer wait does not mean pacing; a value of a day would have hung the
+  command silently. After the retries it stops, and running again later continues from the cache.
+- **Alternatives:** Stopping at once when asked to wait longer (gives up on a brief overload).

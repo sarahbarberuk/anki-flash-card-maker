@@ -90,3 +90,4 @@ class Entry:
     components: tuple[str, ...] = ()  # affix/compound parts, e.g. ("на-", "ходи́ть")
     chain: tuple[ChainLink, ...] = ()
     examples: tuple[Example, ...] = ()
+    ipa: tuple[str, ...] = ()  # standard pronunciations, e.g. ("[zɐˈmok]",) (D37)
