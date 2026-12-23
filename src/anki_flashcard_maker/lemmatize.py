@@ -19,6 +19,8 @@ class LemmaOption:
     pos: str | None
     score: float
     """Sum of pymorphy3 scores of all parses giving this lemma and POS."""
+    is_name: bool = False
+    """True when this option's highest-scoring parse is tagged Name, Surn or Patr (D22, D32)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,12 +47,16 @@ class Lemmatizer:
 
     def parse(self, word: str) -> LemmaCandidate:
         scores: dict[tuple[str, str | None], float] = {}
+        best: dict[tuple[str, str | None], tuple[float, bool]] = {}
         parses = self._morph.parse(word.lower())
         for p in parses:
             key = (str(p.normal_form), p.tag.POS)
-            scores[key] = scores.get(key, 0.0) + float(p.score)
+            score = float(p.score)
+            scores[key] = scores.get(key, 0.0) + score
+            if key not in best or score > best[key][0]:
+                best[key] = (score, bool(PERSON_NAME_TAGS & set(p.tag.grammemes)))
         options = tuple(
-            LemmaOption(lemma=lemma, pos=pos, score=score)
+            LemmaOption(lemma=lemma, pos=pos, score=score, is_name=best[(lemma, pos)][1])
             for (lemma, pos), score in sorted(scores.items(), key=lambda kv: -kv[1])
         )
         return LemmaCandidate(

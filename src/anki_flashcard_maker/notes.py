@@ -1,8 +1,10 @@
-"""Lemma candidates + Wiktionary entries → note data and HTML card fields.
+"""Resolved occurrences + Wiktionary entries → note data and HTML card fields.
 
-Ambiguous words take pymorphy3's top-scored reading until phase 3 (docs/decisions.md D24).
-Lemmas with no Wiktionary entry are skipped and reported (D26). Card layout: D27.
-Everything shown comes from Wiktionary; nothing is generated.
+Each occurrence arrives with its lemma already chosen (resolution.py, docs/decisions.md D32);
+the stopword and name filters run again on that choice. Lemmas with no Wiktionary entry are
+skipped and reported (D26). Card layout: D27, note type: D35.
+Every field comes from Wiktionary except the example sentence and its translation, which
+are AI-written (D33) and attached to the note by the caller.
 """
 
 from __future__ import annotations
@@ -13,12 +15,13 @@ from dataclasses import dataclass, field
 from html import escape
 
 from anki_flashcard_maker.normalize import strip_stress
-from anki_flashcard_maker.pipeline import LemmaEntry, Occurrence
+from anki_flashcard_maker.pipeline import Occurrence
+from anki_flashcard_maker.resolution import ResolvedOccurrence
 from anki_flashcard_maker.stopwords import is_stopword
 from anki_flashcard_maker.wiktionary.lookup import WiktionaryDB
-from anki_flashcard_maker.wiktionary.models import Entry, Example, PresentForms
+from anki_flashcard_maker.wiktionary.models import Entry, PresentForms
 
-# D29: Wiktionary usage examples of this many words (tokens containing a letter).
+# Example sentences of this many words (tokens containing a letter); D29, kept by D33.
 EXAMPLE_MIN_WORDS = 5
 EXAMPLE_MAX_WORDS = 12
 
@@ -34,6 +37,11 @@ FIELDS = (
     "ExampleTranslation",
     "Answer",
     "Etymology",
+    # D35: "ai" when the note has an example (all examples are AI-written, D33); not shown.
+    "ExampleSource",
+    # D35: empty until phase 4 (audio).
+    "WordAudio",
+    "SentenceAudio",
 )
 
 # Display names for the language codes D15 ranks, plus a few common ones.
@@ -85,6 +93,14 @@ LANG_NAMES = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class CardExample:
+    """An AI-written example sentence (no stress marks) and its English translation (D33)."""
+
+    ru: str
+    en: str
+
+
 @dataclass(slots=True)
 class NoteData:
     """One note: a lemma, its Wiktionary entries, where it was seen, and the data that
@@ -93,17 +109,22 @@ class NoteData:
     lemma: str
     entries: tuple[Entry, ...]
     occurrences: list[Occurrence] = field(default_factory=list)
+    # Some occurrence fell back to pymorphy3's top reading (D24, D32).
     ambiguous: bool = False
+    # Some occurrence's lemma was chosen by the AI (D32).
+    ai_resolved: bool = False
     # я / ты / они of the imperfective: the lemma's own, or its imperfective partner's.
     present_forms: PresentForms | None = None
     # Each etymology part (на-, ходи́ть) → its glosses (with qualifiers) from the DB.
     part_glosses: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    example: CardExample | None = None
 
 
 @dataclass(slots=True)
 class _Pending:
-    occurrences: list[Occurrence]
-    ambiguous: bool
+    occurrences: list[Occurrence] = field(default_factory=list)
+    ambiguous: bool = False
+    ai_resolved: bool = False
 
 
 def _first_verb(entries: Iterable[Entry]) -> Entry | None:
@@ -142,17 +163,28 @@ def _part_glosses(entries: tuple[Entry, ...], db: WiktionaryDB) -> dict[str, tup
 
 
 def build_notes(
-    lemma_entries: Iterable[LemmaEntry], db: WiktionaryDB
+    resolved: Iterable[ResolvedOccurrence],
+    db: WiktionaryDB,
+    *,
+    keep_stopwords: bool = False,
+    keep_names: bool = False,
 ) -> tuple[list[NoteData], list[str]]:
-    """Return notes in order of first appearance, and the lemmas with no Wiktionary entry."""
+    """Return notes in order of first appearance, and the lemmas with no Wiktionary entry.
+
+    The stopword and name filters are applied again to each chosen lemma (D32), since the
+    lemmas command only drops a word when all of its options are stopwords or its top
+    reading is a name.
+    """
     pending: dict[str, _Pending] = {}
-    for le in lemma_entries:
-        lemma = le.options[0].lemma
-        if is_stopword(lemma):
+    for r in resolved:
+        if not keep_stopwords and is_stopword(r.lemma):
             continue
-        p = pending.setdefault(lemma, _Pending([], False))
-        p.occurrences.extend(le.occurrences)
-        p.ambiguous = p.ambiguous or le.ambiguous
+        if not keep_names and r.option.is_name:
+            continue
+        p = pending.setdefault(r.lemma, _Pending())
+        p.occurrences.append(r.occurrence)
+        p.ambiguous = p.ambiguous or r.how == "top"
+        p.ai_resolved = p.ai_resolved or r.how == "ai"
 
     notes: list[NoteData] = []
     skipped: list[str] = []
@@ -167,6 +199,7 @@ def build_notes(
                 entries,
                 p.occurrences,
                 p.ambiguous,
+                p.ai_resolved,
                 present_forms=_imperfective_present(entries, db),
                 part_glosses=_part_glosses(entries, db),
             )
@@ -234,19 +267,6 @@ def _present(forms: PresentForms | None) -> str:
 def word_count(text: str) -> int:
     """Words in a sentence: whitespace-separated tokens that contain a letter."""
     return sum(1 for token in text.split() if any(c.isalpha() for c in token))
-
-
-def choose_example(entries: Iterable[Entry]) -> Example | None:
-    """The first Wiktionary example of 5–12 words, in entry then sense order (D29)."""
-    return next(
-        (
-            x
-            for e in entries
-            for x in e.examples
-            if EXAMPLE_MIN_WORDS <= word_count(x.text) <= EXAMPLE_MAX_WORDS
-        ),
-        None,
-    )
 
 
 _LEADING_QUALIFIER = re.compile(r"^\([^)]*\)\s*")
@@ -338,14 +358,17 @@ def _etymology(note: NoteData) -> str:
 def render_fields(note: NoteData) -> dict[str, str]:
     """HTML for each field in `FIELDS`; empty string where there is no data."""
     entries = note.entries
-    example = choose_example(entries)
+    example = note.example
     return {
         "Lemma": escape(headword(entries)),
         "PosBadge": _pos_badges(entries),
         "AspectPair": _aspect_pair(entries),
         "PresentForms": _present(note.present_forms),
-        "Example": escape(example.text) if example else "",
-        "ExampleTranslation": escape(example.translation) if example else "",
+        "Example": escape(example.ru) if example else "",
+        "ExampleTranslation": escape(example.en) if example else "",
         "Answer": escape(short_answer(entries)),
         "Etymology": _etymology(note),
+        "ExampleSource": "ai" if example else "",
+        "WordAudio": "",
+        "SentenceAudio": "",
     }

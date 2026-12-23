@@ -7,9 +7,15 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from anki_flashcard_maker.ai.batch import CallBudget
+from anki_flashcard_maker.ai.cache import DEFAULT_CACHE_PATH, AICache
+from anki_flashcard_maker.ai.client import AIBackend, AICredentialsError, AnthropicBackend
+from anki_flashcard_maker.ai.deck import AIReport, FilterFlags, dry_run_text, make_notes_with_ai
 from anki_flashcard_maker.apkg import write_apkg
-from anki_flashcard_maker.notes import build_notes, choose_example, lang_name
+from anki_flashcard_maker.lemmatize import Lemmatizer
+from anki_flashcard_maker.notes import NoteData, build_notes, lang_name
 from anki_flashcard_maker.pipeline import LemmaEntry, extract_lemmas
+from anki_flashcard_maker.resolution import resolve_occurrences
 from anki_flashcard_maker.wiktionary.load import build_db
 from anki_flashcard_maker.wiktionary.lookup import DEFAULT_DB_PATH, WiktionaryDB
 from anki_flashcard_maker.wiktionary.models import Entry
@@ -91,13 +97,78 @@ def _cmd_lookup(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_deck(args: argparse.Namespace) -> int:
+DEFAULT_MAX_API_CALLS = 10
+
+
+def _report_ai(report: AIReport, budget: CallBudget) -> None:
+    print(
+        f"AI: {report.calls} call(s) of {budget.max_calls} allowed, {report.hits} cache hit(s); "
+        f"{report.resolved_by_ai} of {report.resolve_items} ambiguous occurrence(s) resolved; "
+        f"{report.examples_added} example sentence(s)"
+    )
+    if report.resolve_failed:
+        print(
+            f"{report.resolve_failed} ambiguous occurrence(s) got an invalid answer "
+            "and use the top reading (tagged ambiguous)",
+            file=sys.stderr,
+        )
+    if report.resolve_capped:
+        print(
+            f"--max-api-calls reached: {report.resolve_capped} ambiguous occurrence(s) "
+            "use the top reading (tagged ambiguous)",
+            file=sys.stderr,
+        )
+    if report.examples_rejected:
+        listed = ", ".join(f"{lemma} ({reason})" for lemma, reason in report.examples_rejected)
+        print(
+            f"No example for {len(report.examples_rejected)} word(s): {listed}",
+            file=sys.stderr,
+        )
+    if report.examples_capped:
+        print(
+            f"--max-api-calls reached: no example for {len(report.examples_capped)} word(s): "
+            + ", ".join(report.examples_capped),
+            file=sys.stderr,
+        )
+
+
+def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
     text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
-    lemmas = extract_lemmas(text, keep_stopwords=args.keep_stopwords, keep_names=args.keep_names)
+    lemmatizer = Lemmatizer()
+    lemmas = extract_lemmas(
+        text, lemmatizer, keep_stopwords=args.keep_stopwords, keep_names=args.keep_names
+    )
+    flags = FilterFlags(keep_stopwords=args.keep_stopwords, keep_names=args.keep_names)
+    backend = ai_backend or AnthropicBackend()
+    budget = CallBudget(args.max_api_calls)
+    report: AIReport | None = None
+    notes: list[NoteData]
     try:
         with WiktionaryDB(Path(args.db)) as db:
-            notes, skipped = build_notes(lemmas, db)
+            if args.no_ai:
+                notes, skipped = build_notes(
+                    resolve_occurrences(lemmas),
+                    db,
+                    keep_stopwords=flags.keep_stopwords,
+                    keep_names=flags.keep_names,
+                )
+            elif args.dry_run:
+                with AICache(Path(args.ai_cache), readonly=True) as cache:
+                    print(
+                        dry_run_text(
+                            lemmas, db, cache, backend.model, budget.max_calls, lemmatizer, flags
+                        )
+                    )
+                return 0
+            else:
+                with AICache(Path(args.ai_cache)) as cache:
+                    notes, skipped, report = make_notes_with_ai(
+                        lemmas, db, backend, cache, budget, lemmatizer, flags
+                    )
     except FileNotFoundError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    except AICredentialsError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     if skipped:
@@ -110,11 +181,14 @@ def _cmd_deck(args: argparse.Namespace) -> int:
         return 1
     count = write_apkg(notes, Path(args.out), args.deck_name)
     ambiguous = sum(n.ambiguous for n in notes)
-    examples = sum(choose_example(n.entries) is not None for n in notes)
+    resolved = sum(n.ai_resolved for n in notes)
+    examples = sum(n.example is not None for n in notes)
     print(
-        f"Wrote {count} notes to {args.out} "
-        f"({ambiguous} tagged ambiguous, {examples} with an example sentence)"
+        f"Wrote {count} notes to {args.out} ({ambiguous} tagged ambiguous, "
+        f"{resolved} tagged ai-resolved, {examples} with an example sentence)"
     )
+    if report is not None:
+        _report_ai(report, budget)
     return 0
 
 
@@ -146,13 +220,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--db", default=str(DEFAULT_DB_PATH), help="database path")
     p.add_argument("--keep-stopwords", action="store_true", help="do not filter stopwords")
     p.add_argument("--keep-names", action="store_true", help="do not filter people's names")
+    p.add_argument(
+        "--no-ai",
+        action="store_true",
+        help="no AI: ambiguous words take the top reading and cards get no example sentence",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="show what would be sent to the API, then exit without calling it or writing",
+    )
+    p.add_argument(
+        "--max-api-calls",
+        type=int,
+        default=DEFAULT_MAX_API_CALLS,
+        metavar="N",
+        help=f"hard cap on API calls this run (default {DEFAULT_MAX_API_CALLS})",
+    )
+    p.add_argument(
+        "--ai-cache", default=str(DEFAULT_CACHE_PATH), help="AI result cache (SQLite) path"
+    )
     p.set_defaults(func=_cmd_deck)
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, ai_backend: AIBackend | None = None) -> int:
+    """Run the CLI. `ai_backend` replaces the Anthropic API (tests pass a fake)."""
     args = build_parser().parse_args(argv)
-    code: int = args.func(args)
+    code: int = _cmd_deck(args, ai_backend) if args.func is _cmd_deck else args.func(args)
     return code
 
 

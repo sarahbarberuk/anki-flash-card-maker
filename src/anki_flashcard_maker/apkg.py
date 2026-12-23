@@ -1,4 +1,4 @@
-"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25, card design D27).
+"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25, card design D27, D35).
 
 This is the only module that touches genanki, which has no type hints.
 """
@@ -14,10 +14,12 @@ import genanki
 from anki_flashcard_maker.notes import FIELDS, NoteData, render_fields
 
 # Fixed so that re-importing a deck updates its cards instead of adding a second note type.
-# Changed from 1_734_598_201 when D27 changed the fields: Anki cannot map old notes onto them.
-MODEL_ID = 1_734_598_202
-MODEL_NAME = "ankimaker Russian (v2)"
+# Changed whenever the field list changes, because Anki cannot map old notes onto new fields:
+# 1_734_598_201 → …202 (D27) → …203 (D35: ExampleSource, WordAudio, SentenceAudio).
+MODEL_ID = 1_734_598_203
+MODEL_NAME = "ankimaker Russian (v3)"
 AMBIGUOUS_TAG = "ambiguous"
+AI_RESOLVED_TAG = "ai-resolved"
 
 
 def _face(*, answer: bool) -> str:
@@ -147,6 +149,13 @@ def note_guid(lemma: str) -> str:
     return str(genanki.guid_for("ankimaker", lemma))
 
 
+def _tags(note: NoteData) -> list[str]:
+    tags = [AMBIGUOUS_TAG] if note.ambiguous else []
+    if note.ai_resolved:
+        tags.append(AI_RESOLVED_TAG)
+    return tags
+
+
 def write_apkg(notes: Iterable[NoteData], path: Path, deck_name: str) -> int:
     """Write the notes to `path` as one deck. Returns the number of notes written."""
     deck = genanki.Deck(deck_id(deck_name), deck_name)
@@ -156,7 +165,7 @@ def write_apkg(notes: Iterable[NoteData], path: Path, deck_name: str) -> int:
             genanki.Note(
                 model=MODEL,
                 fields=[fields[name] for name in FIELDS],
-                tags=[AMBIGUOUS_TAG] if note.ambiguous else [],
+                tags=_tags(note),
                 guid=note_guid(note.lemma),
             )
         )

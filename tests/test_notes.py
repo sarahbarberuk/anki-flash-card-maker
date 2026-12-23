@@ -7,9 +7,10 @@ import pytest
 
 from anki_flashcard_maker.lemmatize import Lemmatizer
 from anki_flashcard_maker.notes import (
+    FIELDS,
+    CardExample,
     NoteData,
     build_notes,
-    choose_example,
     headword,
     render_fields,
     short_answer,
@@ -17,6 +18,7 @@ from anki_flashcard_maker.notes import (
     word_count,
 )
 from anki_flashcard_maker.pipeline import extract_lemmas
+from anki_flashcard_maker.resolution import resolve_occurrences
 from anki_flashcard_maker.wiktionary.lookup import WiktionaryDB
 from anki_flashcard_maker.wiktionary.models import ChainLink, Entry, Example
 
@@ -30,7 +32,7 @@ def db(db_path: Path) -> Iterator[WiktionaryDB]:
 def notes_for(
     text: str, lemmatizer: Lemmatizer, db: WiktionaryDB
 ) -> tuple[dict[str, NoteData], list[str]]:
-    notes, skipped = build_notes(extract_lemmas(text, lemmatizer), db)
+    notes, skipped = build_notes(resolve_occurrences(extract_lemmas(text, lemmatizer)), db)
     return {n.lemma: n for n in notes}, skipped
 
 
@@ -73,8 +75,10 @@ def test_verb_front(lemmatizer: Lemmatizer, db: WiktionaryDB) -> None:
     for text in ("я</span> нахожу́", "ты</span> нахо́дишь", "они</span> нахо́дят"):
         assert text in fields["PresentForms"]
     assert fields["Answer"] == "find"
-    assert fields["Example"] == "Временами на меня находит вдохновение"
-    assert fields["ExampleTranslation"] == "Sometimes I find inspiration."
+    # D33: Wiktionary's example ("Временами на меня находит вдохновение") is not used.
+    assert fields["Example"] == ""
+    assert fields["ExampleTranslation"] == ""
+    assert fields["ExampleSource"] == ""
 
 
 def test_perfective_lemma_shows_imperfective_forms_first(
@@ -166,17 +170,23 @@ def test_short_answer_for_real_entries(lemmatizer: Lemmatizer, db: WiktionaryDB)
     assert render_fields(notes["замок"])["Answer"] == "castle / lock"
 
 
-def test_example_must_have_5_to_12_words() -> None:
-    def entry(*texts: str) -> Entry:
-        examples = tuple(Example(t, "tr") for t in texts)
-        return Entry("w", "w", "noun", None, None, None, ("g",), examples=examples)
-
+def test_word_count() -> None:
     assert word_count("Я зна́ю, где он живёт.") == 5
     assert word_count("Он — врач и учитель.") == 4  # the dash is not a word
-    four, five = "раз два три четыре", "раз два три четыре пять"
-    thirteen = " ".join(["слово"] * 13)
-    assert choose_example([entry(four, thirteen, five)]) == Example(five, "tr")
-    assert choose_example([entry(four), entry(thirteen)]) is None
+
+
+def test_only_the_ai_example_is_shown() -> None:
+    wikt = Example("Это пример из словаря, пять слов.", "A dictionary example.")
+    entry = Entry("тест", "те́ст", "noun", None, None, None, ("test",), examples=(wikt,))
+    fields = render_fields(NoteData("тест", (entry,)))
+    assert fields["Example"] == fields["ExampleTranslation"] == fields["ExampleSource"] == ""
+    note = NoteData("тест", (entry,), example=CardExample("Это мой тест.", "This is my test."))
+    fields = render_fields(note)
+    assert fields["Example"] == "Это мой тест."
+    assert fields["ExampleTranslation"] == "This is my test."
+    assert fields["ExampleSource"] == "ai"
+    assert fields["WordAudio"] == fields["SentenceAudio"] == ""
+    assert list(fields) == list(FIELDS)
 
 
 def test_words_without_entry_are_skipped(lemmatizer: Lemmatizer, db: WiktionaryDB) -> None:
@@ -205,9 +215,9 @@ def test_html_is_escaped() -> None:
         aspect=None,
         glosses=("a <test>",),
         chain=(ChainLink("de", "<b>"),),
-        examples=(Example("Это <b>пример</b> из пяти слов.", "A & B"),),
     )
-    fields = render_fields(NoteData("тест", (entry,)))
+    example = CardExample("Это <b>пример</b> из пяти слов.", "A & B")
+    fields = render_fields(NoteData("тест", (entry,), example=example))
     assert fields["Lemma"] == "те́&lt;st&gt;"
     assert "German <i>&lt;b&gt;</i>" in fields["Etymology"]
     assert fields["Example"] == "Это &lt;b&gt;пример&lt;/b&gt; из пяти слов."
@@ -221,3 +231,17 @@ def test_headword_keeps_distinct_marked_forms() -> None:
     assert headword([e("ста́ть"), e("стать")]) == "ста́ть"
     assert headword([e("пять")]) == "пять"
     assert headword([e("за́мок"), e("замо́к"), e("за́мок")]) == "за́мок / замо́к"
+
+
+def test_chosen_name_is_dropped(lemmatizer: Lemmatizer, db: WiktionaryDB) -> None:
+    # найду: найти (verb) or the name Найда. If Найда were chosen, the name filter drops it.
+    (le,) = extract_lemmas("Я найду.", lemmatizer)
+    assert le.ambiguous
+    name = next(o for o in le.options if o.lemma != "найти")
+    assert name.is_name
+    resolved = resolve_occurrences([le], {("найду", "Я найду."): name.lemma})
+    assert resolved[0].how == "ai"
+    notes, skipped = build_notes(resolved, db)
+    assert notes == [] and skipped == []
+    notes, skipped = build_notes(resolved, db, keep_names=True)
+    assert skipped == [name.lemma]  # kept, but it has no Wiktionary entry

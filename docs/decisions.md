@@ -23,7 +23,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** `venv` + pip on the system Python 3.10. Poetry.
 
 ## D4. Keep ambiguous lemmas unresolved in phase 1
-- **Status:** Superseded by D24 until phase 3 (AI), when the LLM resolves ambiguity again.
+- **Status:** Superseded by D24 until phase 3, then by D32 (the LLM resolves each occurrence).
 - **Date:** 2026-12-19
 - **Decision:** A word counts as ambiguous when pymorphy3's parses give more than one *distinct* lemma (стали → стать / сталь). Every option is kept along with its sentence, and phase 2's LLM chooses between them. Several parses of the same lemma (замок) are not ambiguous.
 - **Why:** Ambiguous cases are resolved by an LLM using context. Guessing by pymorphy's score would quietly pick the wrong word.
@@ -138,7 +138,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 ## D21. Phase 2 example sentences: Wiktionary first, AI as a fallback
 - **Note:** Phase number changed by D23: example sentences are now phase 3.
 - **Date:** 2026-12-19
-- **Status:** Proposed. To confirm with the learner before phase 2 is built.
+- **Status:** Superseded by D33: every example sentence is AI-written and carries no label.
 - **Decision:**
   - For each sense, use Wiktionary's short usage example when one exists: a `senses[].examples` item with `type` "example" that has a stress mark and an English translation. Quotations (`type` "quotation") are skipped.
   - Only when a sense has no such example, ask the LLM (Haiku) for a sentence, kept to basic vocabulary a beginner knows.
@@ -168,7 +168,8 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 
 ## D24. Until phase 3, ambiguous words take pymorphy3's top-scored reading
 - **Date:** 2026-12-19
-- **Status:** Temporary. Supersedes D4 until phase 3.
+- **Status:** Superseded by D32. The top reading and the `ambiguous` tag remain the fallback
+  when the AI is off (`--no-ai`), capped, or gives an invalid answer.
 - **Decision:** In the `deck` command, a word with several lemma options uses the option with
   the highest summed score (the first option). Its note is tagged `ambiguous` so the learner
   can find and check these cards. After choosing, the word is merged into the note of the same
@@ -310,6 +311,8 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   also carry `inh` templates). Storing all conjugated forms (only three are shown).
 
 ## D29. Example sentences come only from Wiktionary until phase 3
+- **Status:** Superseded by D33: Wiktionary examples are no longer used on cards. The 5–12 word
+  limit is kept for AI sentences.
 - **Date:** 2026-12-23
 - **Decision:** A card's example is the first stored Wiktionary example (D28) of 5–12 words,
   in entry then sense order, where a word is a whitespace-separated token containing a letter
@@ -339,3 +342,104 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   one is created. The rule covers Claude Code's file tools, not every shell command.
 - **Alternatives:** Deny all of `.env.*` (also hides `.env.example`, which holds no secrets).
   Bracket patterns such as `.env.[!e]*` (tested; did not match reliably).
+
+## D31. Phase 3 AI: Claude Haiku 5.5 with structured output, on by default
+- **Date:** 2026-12-23
+- **Decision:** `ankimaker deck` uses the Anthropic API with `claude-haiku-5-5` through the
+  Python SDK's `messages.parse`, with a pydantic schema for each task (structured output), effort
+  `low` and thinking left at its default. The key is read at run time from the environment, or
+  from a `.env` file in the current directory via python-dotenv (a variable already set wins). It
+  is never logged or printed. AI is on by default; `--no-ai` gives the phase-2 behaviour (top
+  reading, no example). If a call is needed and there are no credentials, the command exits 1
+  with a message naming `ANTHROPIC_API_KEY` and `--no-ai`; cached results need no key. A reply
+  that does not end normally (`refusal`, `max_tokens`, `schema_enforcement_failed`), cannot be
+  parsed, or hits an API error fails that call's batch; its items fall back.
+- **Why:** The tasks are simple (choose an option, write a short sentence), so the smallest
+  model is enough, and low effort keeps it cheap and fast. Structured output removes JSON parsing
+  by hand. On by default because the learner wants AI sentences on every card (D33).
+- **Alternatives:** A bigger model (more cost for little gain here). Tool use to force the
+  shape (structured output is simpler). Off by default with `--ai` (the learner would have to
+  remember the flag). Silently falling back when there is no key (hides a setup mistake).
+
+## D32. Ambiguous words are resolved by the AI per occurrence
+- **Date:** 2026-12-23
+- **Decision:** Supersedes D24. Each distinct (word, sentence) occurrence of an ambiguous word is
+  one item: the word, its sentence, and each distinct lemma option with its part of speech and
+  its Wiktionary short answer (D27) as the meaning, or "(no dictionary entry)". The AI must reply
+  with one of the listed lemmas; any other reply is rejected and not cached. After the choice the
+  stopword filter and the name filter run again on the chosen lemma: a chosen stopword is dropped,
+  and so is an option whose own highest-scoring parse is tagged Name/Surn/Patr
+  (`LemmaOption.is_name`, the D22 rule applied to one option; `--keep-names` and
+  `--keep-stopwords` still apply). The occurrence then merges into the note of its lemma, so the
+  same word in two sentences can give two notes (стали → стать and сталь). A note with an
+  AI-chosen occurrence is tagged `ai-resolved`; an occurrence that falls back (no AI, cap reached,
+  invalid answer) takes the top reading as in D24 and its note is tagged `ambiguous`.
+- **Why:** Context decides the reading, which is what D4 and D13 planned for. Per occurrence
+  is correct when a word means different things in different sentences, and all occurrences
+  still go in one batched call. The Wiktionary meanings let the model tell стать "become" from
+  сталь "steel". Re-filtering is needed because the lemmas step only drops a word when all its
+  options are stopwords or its top reading is a name.
+- **Alternatives:** One choice per word from its first sentence (cheaper, wrong when meanings
+  differ). Letting the AI also judge whether a word is a name (costs tokens for a cheap local
+  check). Trying the next option when the chosen one has no Wiktionary entry (still D26: listed).
+
+## D33. Every example sentence is AI-written
+- **Date:** 2026-12-23
+- **Decision:** Supersedes D29 and D21. At the learner's request every card's example sentence
+  and its English translation are written by the AI; Wiktionary examples are not used on cards
+  (they stay in the DB and in `ankimaker lookup`). Each item gives the lemma, its part of speech,
+  the verb's aspect, the first gloss of the note's first entry (shortened as in D27) as the
+  meaning to illustrate, and a form: "lemma" (dictionary form) or "inflected", fixed per lemma by
+  the parity of the first byte of its SHA-256, which gives a stable mix of about half each and
+  keeps cache keys stable. The prompt asks for one natural sentence of 5–12 words in basic
+  vocabulary, no stress marks, and, for verbs, that exact verb and never its aspect partner
+  (найти, not находить). A sentence is accepted only if it has 5–12 words (D29's count), some
+  token lemmatizes (pymorphy3) to the note's own lemma, and the translation is not empty. Stress
+  marks are stripped from it in any case. Rejected sentences are not cached; they are retried
+  once in the same run, batched together, within the call cap. Notes still without a sentence
+  are listed with the reason and get none. The card shows no "AI" label, since every sentence is
+  AI; `ExampleSource` is set to "ai" for later use (D35).
+- **Why:** The learner wants a sentence on every card: Wiktionary examples covered about 8%
+  (7 of 89 cards in a test deck), and some were set phrases. Mixing sources would make the
+  cards uneven. Stress comes only from Wiktionary, so AI sentences carry none. The lemma check
+  catches the commonest mistake, using the aspect partner. Not caching a rejected sentence means
+  a bad answer is never kept.
+- **Known cost:** Every note costs one item. Sentences are not verified by a person. This is a
+  deliberate exception to "Wiktionary first", recorded in CLAUDE.md; every other field still
+  comes only from Wiktionary.
+- **Alternatives:** AI only where Wiktionary has no example (the earlier plan; few Wiktionary
+  sentences, uneven cards). Keeping an "AI, unverified" label (pointless when all are AI).
+  Caching rejected sentences so a re-run never pays for them (a bad result would never be
+  fixed). A random form per run (changes cache keys, so re-runs would pay again).
+
+## D34. Cost controls: batching, a per-item cache, a call cap and a dry run
+- **Date:** 2026-12-23
+- **Decision:** Each task sends its items as one JSON list with short ids, up to 50 items per
+  call, and matches results back by id. Results are cached per item in SQLite
+  (`data/ai_cache.sqlite`, gitignored, `--ai-cache` to move it), keyed by the SHA-256 of the
+  task, its prompt version, the model and the item, so a new text pays only for new words and a
+  changed prompt (version bump) or model asks again. Only results that pass validation are
+  stored; a failed call and items missing from a reply are not. Identical items in one run are
+  sent once. `--max-api-calls N` (default 10) is a hard cap on calls per run, retries included;
+  items past the cap fall back and are reported. `--dry-run` prints the model, the system
+  prompts and the exact payload of each first-attempt call, the cache hits and the call count
+  against the cap, then exits without calling the API or writing a deck or cache.
+- **Why:** The learner asked for as few calls as possible, never paying twice and a hard cap.
+  50 items keeps each reply well inside the output limit. Ten calls covers about 450 notes,
+  more than a typical pasted text.
+- **Alternatives:** The Message Batches API (half price, but asynchronous: the deck would wait
+  minutes to hours). Caching whole batches (a new text would miss on every batch). No cap.
+
+## D35. Note type v3: ExampleSource, WordAudio and SentenceAudio
+- **Date:** 2026-12-23
+- **Decision:** The fields `ExampleSource` ("ai" when the note has an example, else empty),
+  `WordAudio` and `SentenceAudio` (empty until phase 4) are added after `Etymology`. None is
+  shown on the card. Because the field list changes, the note type gets a new model ID,
+  1734598203, and name "ankimaker Russian (v3)" (as in D27). Note GUIDs are unchanged. Cards
+  from earlier test decks should be deleted before importing. Notes are tagged `ai-resolved`
+  (D32) as well as `ambiguous`.
+- **Why:** Adding the audio fields now means phase 4 does not change the note type again and
+  force another delete and re-import. `ExampleSource` keeps the origin of the sentence on the
+  note in case sources are mixed again later.
+- **Alternatives:** Adding fields only when each phase needs them (one more note-type change).
+  Leaving the source out (no record of where a sentence came from).
