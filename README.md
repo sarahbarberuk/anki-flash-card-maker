@@ -50,9 +50,15 @@ File → Import:
 uv run ankimaker deck text.txt -o russian.apkg --deck-name "Russian"
 ```
 
-The front shows the stressed word. The back shows whatever Wiktionary has: meanings, part of
-speech, aspect partners, the form and sentence it was seen in, etymology, oldest ancestor,
-Proto-Indo-European forms and English/French/German cognates. Words whose base form is
+The front shows a part-of-speech badge (v / n / adj / adv), the stressed word and, for verbs,
+both aspects (impf / pf) and the я / ты / они present forms of the imperfective, plus a short
+Wiktionary example sentence (5–12 words) when there is one. The back opens with a collapsed
+"Etymology" section: every meaning, then either the parts the word is built from (на- + ходи́ть,
+each with its own meanings) or its ancestor chain (← Proto-Slavic *znati ← …), and
+English/French/German cognates. Below it the front is repeated with the answer (the first
+meaning of each entry, e.g. "castle / lock") and the example's English translation. Everything
+comes from Wiktionary; a card shows only what Wiktionary has. Decks made before this design used
+an older note type: delete those cards before importing a new deck. Words whose base form is
 ambiguous (стали: стать or сталь) use pymorphy3's most likely reading for now and are tagged
 `ambiguous`, so you can check them in the browser. Words with no Wiktionary entry get no card
 and are listed at the end. Importing again updates existing cards instead of duplicating them.

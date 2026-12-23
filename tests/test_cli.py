@@ -100,7 +100,9 @@ def test_deck(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str])
     assert main(["deck", str(text), "-o", str(out), "--db", str(db_path)]) == 0
     captured = capsys.readouterr()
     assert out.is_file()
-    assert f"Wrote 4 notes to {out} (2 tagged ambiguous)" in captured.out
+    assert (
+        f"Wrote 4 notes to {out} (2 tagged ambiguous, 1 with an example sentence)" in captured.out
+    )
     assert "Skipped 1 words with no Wiktionary entry: кошка" in captured.err
 
 

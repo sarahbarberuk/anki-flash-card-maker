@@ -10,6 +10,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** The Russian Wiktionary (ru.wiktionary) extract. It has richer Russian-side data, but its definitions and etymologies are in Russian.
 
 ## D2. Store English glosses as well as the four core fields
+- **Status:** The 5-gloss cap is superseded by D28 (every gloss is stored).
 - **Date:** 2026-12-19
 - **Decision:** Besides stressed form, part of speech, etymology and aspect partners, store up to 5 non-form-of glosses per entry.
 - **Why:** Cards need meanings. If they came from the LLM, that would break the rule that Wiktionary takes priority.
@@ -66,6 +67,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** `ankiru`.
 
 ## D11. One card per lemma
+- **Status:** One card per lemma stands. Showing the seen form and source sentence is superseded by D27.
 - **Date:** 2026-12-19
 - **Decision:** One card per lemma (base form). The card shows the form as it appeared in the text and the sentence it came from.
 - **Why:** A card for every inflection would give near-duplicate cards (стал, стала, стали…).
@@ -84,6 +86,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** A score threshold. Filter lemma options against the Wiktionary DB (not useful here, since замокнуть is a real word). Prefer nouns over verbs (arbitrary).
 
 ## D14. The fixture also covers знать, пять and the form-of entry стали
+- **Status:** Extended by D17 (ёж) and D28 (находить, найти, ходить, на-).
 - **Date:** 2026-12-19
 - **Decision:** `tests/fixtures/kaikki_sample.jsonl` holds every Russian line for стать, сталь, стали, делать, сделать, идти, пойти, использовать, замок, знать and пять (18 lines, copied unmodified from the dump by `scripts/make_fixture.py`).
 - **Why:** знать has English and German cognates and пять has a French one, so cognate extraction is tested on real data. стали, the замок verb and the пять verb are form-of-only entries, so the loader's skip rule is tested too.
@@ -180,6 +183,9 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   option when the top one has no entry (more logic for a temporary rule).
 
 ## D25. `ankimaker deck`: one note type, one note per lemma, stable IDs
+- **Status:** Partly superseded by D27: the front/back layout, the field list and the model ID.
+  The command, one note per lemma, the headword rule, stable deck and note IDs, HTML escaping,
+  language names and the attribution line stand.
 - **Date:** 2026-12-19
 - **Decision:** `ankimaker deck [FILE] [-o OUT] [--deck-name NAME] [--db PATH]` writes an
   `.apkg` with genanki. There is one note type ("ankimaker Russian") with one card. The front is
@@ -210,3 +216,101 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   bare word is not useful. Listing them lets the learner add them by hand.
 - **Alternatives:** A card with only the lemma. Filling the card from the LLM (breaks the
   Wiktionary-first rule, and there is no LLM until phase 3).
+
+## D27. Card design modelled on the learner's reference card
+- **Date:** 2026-12-23
+- **Decision:** The note type is replaced (supersedes D25's template and fields).
+  - **Front:** a part-of-speech badge (verb `v`, noun `n`, adj `adj`, adv `adv`; nothing for any
+    other POS; each distinct badge of the note's entries once); the stressed headword (D25 rule);
+    for verbs, both aspects labelled, imperfective first (`находи́ть impf · найти́ pf`, partners
+    from `aspect_partner`, a biaspectual verb shows `impf/pf`); for verbs, the я / ты / они
+    present forms of the imperfective: the lemma's own, or, when the lemma is perfective, those
+    of its imperfective partner looked up in the DB; then an empty answer slot between dashed
+    lines and the example sentence (D29).
+  - **Back:** a collapsed `<details>` "Etymology" at the top holding, for each entry, its stressed
+    form and every meaning (with Wiktionary's qualifier, D28), then its origin: the parts it is
+    built from, each with the first DB entry's meanings (a hyphenated part prefers a
+    prefix/suffix/interfix entry; a part not in the DB is shown bare), or, if it has no parts,
+    the ancestor chain (`← Old East Slavic знати ← Proto-Slavic *znati ← …`); then en/fr/de
+    cognates. An origin identical to the previous entry's is shown once (знать verb/noun/adv).
+    If no entry has parts, chain or cognates, "Etymology unknown" is shown after the meanings
+    (meanings are always present). Below: the front again with the answer filled in, then the
+    example's English translation, then the attribution line.
+  - **Answer:** the first gloss of each entry with a leading "to " removed, in entry order,
+    joined by " / ", identical strings once (находить → "find", за́мок / замо́к → "castle /
+    lock (…)"). Glosses are used as Wiktionary words them, so a long first gloss gives a long
+    answer (знать → "know: to be familiar with …").
+  - **Fields:** `Lemma, PosBadge, AspectPair, PresentForms, Example, ExampleTranslation, Answer,
+    Etymology`, each pre-rendered, escaped HTML. Data that needs further lookups (impf partner's
+    forms, part glosses) is resolved in `build_notes`, so `render_fields` stays pure.
+  - **Dropped from the card:** the source sentence and seen forms (D11), the etymology prose,
+    and the separate POS, ancestor and PIE sections. `etymology_text` stays in the DB and still
+    gates all structured etymology (D15); the `lookup` command still shows everything.
+  - **Note type:** new model ID 1734598202, name "ankimaker Russian (v2)", because Anki cannot
+    map existing notes onto a changed field list. Note GUIDs are unchanged. Cards from earlier
+    test decks should be deleted before importing.
+  - **Style:** from the reference card: centred rounded panel, grey badge, dashed rules, blue
+    "Etymology" bar; light and night mode. No audio buttons until phase 4.
+- **Why:** The learner asked for this layout, modelled on a card they already use. Showing the
+  conjugation and an example on the front gives context without giving the meaning away; the
+  meanings and word parts sit behind the collapsed section so they don't crowd the answer.
+- **Alternatives:** Keeping D25's field-per-section back (the learner's design replaces it). A
+  `{{FrontSide}}` back (the answer sits between the front's dashed lines, so the back re-renders
+  the face instead). Raw data fields with formatting in the template (Anki templates cannot loop
+  over lists or look up other words). Keeping the old model ID (Anki would refuse or mangle the
+  changed fields).
+
+## D28. Loader stores present forms, etymology parts, the full chain, examples and every gloss
+- **Date:** 2026-12-23
+- **Decision:** The DB is rebuilt with:
+  - **Every gloss** (no 5-gloss cap; supersedes that part of D2), and in `sense.raw_gloss` the
+    same gloss with Wiktionary's qualifier from `raw_glosses` ("(figuratively) to think, to
+    consider"), a trailing ":" trimmed, or the plain gloss when there is none.
+  - **`present_forms`** (verbs): the first form whose tags are exactly {first-person, present,
+    singular}, {second-person, present, singular} or {third-person, present, plural}.
+    Perfective verbs have none (their forms are tagged `future`).
+  - **`etymology_component`**: positional args of the first `af`/`affix`/`prefix`/`pre`/
+    `suffix`/`suf`/`compound`/`com`/`confix`/`con`/`surf` template whose first arg is `ru`,
+    inline modifiers (`<t:…>`) cut, empty/`-` args and `lang:term` args skipped, kept only if
+    two or more parts remain. Old-style `prefix`/`suffix`/`confix` templates write the affix
+    without its hyphen, so the hyphen is added on the side the template's name says. `surf` is
+    included because some words give their parts only that way (найти: на- + -йти́). Templates
+    from other languages (знак's Proto-Slavic `af`) are ignored.
+  - **`etymology_chain`**: the `inh`/`inh+`/`der`/`bor`/`bor+` templates from `ru` in listed
+    order, keeping the first term per language (drops repeated `inh+` lines and side notes such
+    as идти's *šьdlъ), `-` terms skipped.
+  - **`example`**: `senses[].examples` with `type` "example" (not quotations) and a translation
+    (`translation` or `english`), verbatim, in sense order, from non-form-of senses.
+  - As in D15, parts and chain are stored only for entries with `etymology_text`.
+  - Full dump, 2026-12-23: 62,507 entries, 90,973 senses (29,400 with a qualifier);
+    present forms for 6,286 of 6,694 impf and all 368 biaspectual verbs (18 pf verbs also
+    carry present-tagged forms; they are not used, since a pf lemma takes its partner's);
+    28,236 entries with parts (58,349 of 60,922 parts have their own DB entry); 13,093 with a
+    chain; 18,597 examples on 9,096 entries. 22,516 entries have no parts, chain or cognate
+    and show "Etymology unknown". The DB grew from 16.5 MB to 25.7 MB.
+  - The fixture gains находить, найти, ходить and на- (23 lines, 19 usable entries; extends
+    D14/D17).
+- **Why:** D27 needs these, and each is read from a structured Wiktionary field, so nothing is
+  inferred. The word-count limit for examples is applied when rendering (D29), so it can change
+  without a rebuild.
+- **Alternatives:** Generating present forms with pymorphy3 (no Wiktionary stress, breaks the
+  stress rule). Parsing parts or the chain out of `etymology_text` (fragile; templates are
+  structured). Reading the newer nested `ety` template (rare in this dump and the same entries
+  also carry `inh` templates). Storing all conjugated forms (only three are shown).
+
+## D29. Example sentences come only from Wiktionary until phase 3
+- **Date:** 2026-12-23
+- **Decision:** A card's example is the first stored Wiktionary example (D28) of 5–12 words,
+  in entry then sense order, where a word is a whitespace-separated token containing a letter
+  (a dash is not a word). It is shown verbatim, stressed or not as Wiktionary has it, with its
+  translation on the back. If no example qualifies, the field is blank. AI examples come in
+  phase 3 (D21 stays Proposed for that part; its requirement that a Wiktionary example carry a
+  stress mark is dropped, since the learner's spec does not ask for it).
+- **Why:** Wiktionary data comes first and there is no LLM yet. 5–12 words keeps a sentence
+  readable for a beginner yet long enough to give context.
+- **Known cost:** Few cards get one: in the full DB 2,169 entries have a qualifying example
+  (3,176 examples). In a test deck from a 147-word news text, 7 of 89 cards had one. Some
+  qualifying examples are set phrases rather than sentences (ходи́ть по ни́точке, ходи́ть по
+  стру́нке).
+- **Alternatives:** Requiring stress marks (fewer examples still). Allowing quotations (long and
+  literary). A looser length limit (more cards with an example, but harder sentences).

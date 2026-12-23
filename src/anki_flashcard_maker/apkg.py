@@ -1,4 +1,4 @@
-"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25).
+"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25, card design D27).
 
 This is the only module that touches genanki, which has no type hints.
 """
@@ -14,65 +14,119 @@ import genanki
 from anki_flashcard_maker.notes import FIELDS, NoteData, render_fields
 
 # Fixed so that re-importing a deck updates its cards instead of adding a second note type.
-MODEL_ID = 1_734_598_201
-MODEL_NAME = "ankimaker Russian"
+# Changed from 1_734_598_201 when D27 changed the fields: Anki cannot map old notes onto them.
+MODEL_ID = 1_734_598_202
+MODEL_NAME = "ankimaker Russian (v2)"
 AMBIGUOUS_TAG = "ambiguous"
 
-_LABELS = {
-    "Glosses": "Meaning",
-    "PartOfSpeech": "Part of speech",
-    "AspectPartners": "Aspect partners",
-    "FormsSeen": "Seen as",
-    "Sentence": "Sentence",
-    "Etymology": "Etymology",
-    "Ancestor": "Oldest ancestor",
-    "PIE": "Proto-Indo-European",
-    "Cognates": "Cognates",
-}
 
-FRONT = '<div class="lemma">{{Lemma}}</div>'
+def _face(*, answer: bool) -> str:
+    """The card body (D27). The back repeats it with the answer and translation filled in;
+    the front keeps an empty answer slot so the layout does not jump."""
+    answer_html = '<div class="answer">{{Answer}}</div>' if answer else ""
+    translation = (
+        '{{#ExampleTranslation}}<div class="translation">{{ExampleTranslation}}</div>'
+        "{{/ExampleTranslation}}"
+        if answer
+        else ""
+    )
+    return (
+        '<div class="panel">\n'
+        '{{#PosBadge}}<div class="badges">{{PosBadge}}</div>{{/PosBadge}}\n'
+        '<div class="lemma">{{Lemma}}</div>\n'
+        '{{#AspectPair}}<div class="aspects">{{AspectPair}}</div>{{/AspectPair}}\n'
+        '{{#PresentForms}}<div class="present">{{PresentForms}}</div>{{/PresentForms}}\n'
+        '<hr class="dash short">\n'
+        f'<div class="answer-slot">{answer_html}</div>\n'
+        '<hr class="dash">\n'
+        '{{#Example}}<div class="example">{{Example}}</div>{{/Example}}\n'
+        f"{translation}\n"
+        "</div>"
+    )
+
+
+FRONT = _face(answer=False)
 
 BACK = (
-    "{{FrontSide}}\n<hr id=answer>\n"
-    + "\n".join(
-        f'{{{{#{name}}}}}<section class="{name.lower()}"><h4>{label}</h4>'
-        f"<div>{{{{{name}}}}}</div></section>{{{{/{name}}}}}"
-        for name, label in _LABELS.items()
-    )
+    '<details class="etymology"><summary>Etymology</summary>'
+    '<div class="ety-body">{{Etymology}}</div></details>\n'
+    + _face(answer=True)
     + "\n<footer>Wiktionary, CC BY-SA 4.0</footer>"
 )
 
 CSS = """\
 .card {
-  font-family: "Noto Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: "Noto Sans", "Roboto", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   font-size: 18px;
-  line-height: 1.45;
+  line-height: 1.4;
   color: #222;
-  background: #fdfdfb;
-  max-width: 34em;
-  margin: 0 auto;
-  padding: 1em;
+  background: #eef0f3;
+  margin: 0;
+  padding: 0.8em;
+  text-align: center;
+}
+.panel {
+  max-width: 30em;
+  margin: 0.6em auto;
+  padding: 1.4em 1em 1.6em;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+.badges { margin-bottom: 0.8em; }
+.pos {
+  display: inline-block;
+  margin: 0 0.15em;
+  padding: 0.05em 0.45em;
+  border-radius: 4px;
+  font-size: 0.8em;
+  background: #dde0e5;
+  color: #555;
+}
+.lemma { font-size: 2.3em; line-height: 1.2; margin: 0.15em 0 0.3em; }
+.aspects { font-size: 0.95em; color: #444; margin-bottom: 0.5em; }
+.asp { font-size: 0.7em; color: #888; letter-spacing: 0.04em; }
+.sep { color: #aaa; margin: 0 0.3em; }
+.present { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.3em 1.2em; }
+.pres { white-space: nowrap; }
+.pron { color: #888; }
+hr.dash { border: none; border-top: 1px dashed #bbb; margin: 1.1em auto; }
+hr.dash.short { width: 50%; }
+.answer-slot { min-height: 2.2em; display: flex; align-items: center; justify-content: center; }
+.answer { font-size: 1.2em; }
+.example { font-size: 1.25em; }
+.translation { margin-top: 0.3em; color: #666; }
+details.etymology {
+  max-width: 30em;
+  margin: 0.2em auto;
+  border: 2px solid #4a6ee0;
+  border-radius: 8px;
+  background: #fff;
   text-align: left;
 }
-.lemma { font-size: 2.4em; text-align: center; margin: 0.4em 0; }
-hr#answer { border: none; border-top: 1px solid #ddd; margin: 1em 0; }
-section { margin: 0 0 0.9em; }
-h4 {
-  margin: 0 0 0.15em;
-  font-size: 0.7em;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #888;
+details.etymology summary {
+  padding: 0.25em;
+  text-align: center;
+  cursor: pointer;
 }
-ol { margin: 0; padding-left: 1.3em; }
-.sub { font-weight: 600; margin-top: 0.3em; }
-.etymology, .ancestor, .pie, .cognates { font-size: 0.85em; }
-.sentence b { color: #1a5fb4; }
-footer { margin-top: 1.5em; font-size: 0.65em; color: #aaa; text-align: center; }
-.nightMode .card, .card.nightMode { color: #e6e6e6; background: #1e1e1e; }
-.nightMode hr#answer { border-top-color: #444; }
-.nightMode .sentence b { color: #8ab4f8; }
+details.etymology[open] summary { background: #4a6ee0; color: #fff; }
+.ety-body { padding: 0.4em 1em 0.8em; font-size: 0.95em; }
+.ety-entry + .ety-entry { margin-top: 0.8em; }
+.ety-head, .part-head { font-weight: 700; }
+.ety-pos { font-weight: 400; font-size: 0.75em; color: #888; }
+.ety-body ul { margin: 0.1em 0 0.4em; padding-left: 1.4em; list-style: circle; }
+.parts { margin-left: 1.6em; }
+.part { margin-top: 0.4em; }
+.chain, .cognates, .unknown { margin-top: 0.4em; }
+.arrow { color: #888; }
+.unknown { color: #888; font-style: italic; }
+footer { margin-top: 1em; font-size: 0.65em; color: #999; }
+.nightMode .card, .card.nightMode { color: #e6e6e6; background: #1e1f22; }
+.nightMode .panel, .nightMode details.etymology { background: #2c2f35; box-shadow: none; }
+.nightMode .pos { background: #4a4e57; color: #ddd; }
+.nightMode .aspects { color: #ccc; }
+.nightMode .translation, .nightMode .pron, .nightMode .asp { color: #aaa; }
+.nightMode hr.dash { border-top-color: #666; }
 """
 
 MODEL = genanki.Model(

@@ -72,3 +72,12 @@ def test_database_is_opened_read_only(db: WiktionaryDB) -> None:
 
     with pytest.raises(sqlite3.OperationalError):
         db._con.execute("DELETE FROM entry")
+
+
+def test_lookup_round_trips_new_fields(db: WiktionaryDB) -> None:
+    for word in ("находить", "найти", "ходить", "на-"):
+        assert db.lookup(word) == [e for e in iter_entries(FIXTURE) if e.word == word]
+    (verb,) = db.lookup("находить")
+    assert verb.components == ("на-", "ходи́ть")
+    assert verb.present_forms is not None
+    assert verb.raw_glosses[1] == "(figuratively) to think, to consider"

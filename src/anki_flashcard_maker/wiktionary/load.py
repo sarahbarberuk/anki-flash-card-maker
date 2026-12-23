@@ -19,13 +19,15 @@ from anki_flashcard_maker.wiktionary.models import (
     Ancestor,
     Aspect,
     AspectPartner,
+    ChainLink,
     Cognate,
     Entry,
+    Example,
     PieForm,
+    PresentForms,
     Relation,
 )
 
-MAX_GLOSSES = 5
 COGNATE_LANGS = frozenset({"en", "fr", "de"})
 PIE = "ine-pro"
 _PARTNER_EXTRA_TAGS = frozenset({"suppletive", "semelfactive"})
@@ -165,20 +167,97 @@ def _partners(forms: list[Json], word: str) -> tuple[AspectPartner, ...]:
     return tuple(partners.values())
 
 
-def _glosses(senses: list[Json]) -> tuple[str, ...]:
-    """Up to MAX_GLOSSES glosses, skipping form-of senses. A sub-sense lists
-    [parent, child]; the last item is the specific one."""
-    glosses: dict[str, None] = {}
+def _last_text(value: object) -> str | None:
+    """The last item of a list of strings; a sub-sense lists [parent, child]."""
+    return _text(value[-1]) if isinstance(value, list) and value else None
+
+
+def _glosses(senses: list[Json]) -> dict[str, str]:
+    """Every gloss (D28), skipping form-of senses, mapped to the same gloss with
+    Wiktionary's qualifier from `raw_glosses` ("(figuratively) to think"), if any."""
+    glosses: dict[str, str] = {}
     for sense in senses:
         if "form-of" in _tags(sense):
             continue
-        raw = sense.get("glosses")
-        gloss = _text(raw[-1]) if isinstance(raw, list) and raw else None
-        if gloss:
-            glosses.setdefault(gloss)
-        if len(glosses) == MAX_GLOSSES:
-            break
-    return tuple(glosses)
+        gloss = _last_text(sense.get("glosses"))
+        if gloss and gloss not in glosses:
+            raw = _last_text(sense.get("raw_glosses"))
+            glosses[gloss] = (raw.removesuffix(":").strip() or gloss) if raw else gloss
+    return glosses
+
+
+_PRESENT_SLOTS = {
+    "first_sg": frozenset({"first-person", "present", "singular"}),
+    "second_sg": frozenset({"second-person", "present", "singular"}),
+    "third_pl": frozenset({"third-person", "present", "plural"}),
+}
+
+
+def _present_forms(forms: list[Json]) -> PresentForms | None:
+    """я / ты / они present forms: the first form whose tags are exactly that
+    person, number and present tense. Perfective verbs have none (theirs are `future`)."""
+    found: dict[str, str] = {}
+    for form in forms:
+        text = _text(form.get("form"))
+        tags = _tags(form)
+        for slot, wanted in _PRESENT_SLOTS.items():
+            if text and text != "-" and tags == wanted:
+                found.setdefault(slot, text)
+    if not found:
+        return None
+    return PresentForms(found.get("first_sg"), found.get("second_sg"), found.get("third_pl"))
+
+
+_PART_TEMPLATES = frozenset(
+    {"af", "affix", "prefix", "pre", "suffix", "suf", "compound", "com", "confix", "con", "surf"}
+)
+
+
+def _positional(args: Json) -> list[str]:
+    """Arguments 2, 3, ... up to the first missing one, inline modifiers (<t:...>) cut."""
+    values: list[str] = []
+    position = 2
+    while (value := args.get(str(position))) is not None:
+        values.append(value.split("<", 1)[0].strip() if isinstance(value, str) else "")
+        position += 1
+    return values
+
+
+def _components(templates: list[Json]) -> tuple[str, ...]:
+    """The parts of the first affix/compound template from `ru` (D28), as Wiktionary
+    writes them. Old-style {{prefix}}/{{suffix}}/{{confix}} omit the hyphen, so it
+    is added where the template's own name says which part is the affix."""
+    for template in templates:
+        name = template.get("name")
+        args = template.get("args")
+        if name not in _PART_TEMPLATES or not isinstance(args, dict) or args.get("1") != "ru":
+            continue
+        parts = _positional(args)
+        if name in {"prefix", "pre", "confix", "con"} and parts and parts[0]:
+            parts[0] = parts[0] if parts[0].endswith("-") else parts[0] + "-"
+        if name in {"suffix", "suf"}:
+            parts = [parts[0]] + [p if not p or p.startswith("-") else "-" + p for p in parts[1:]]
+        if name in {"confix", "con"} and len(parts) > 1 and parts[-1]:
+            parts[-1] = parts[-1] if parts[-1].startswith("-") else "-" + parts[-1]
+        kept = tuple(p for p in parts if p and p != "-" and ":" not in p)
+        if len(kept) >= 2:
+            return kept
+    return ()
+
+
+def _examples(senses: list[Json]) -> tuple[Example, ...]:
+    """Short usage examples (`type` "example", not quotations) that have an English
+    translation, verbatim, in sense order (D28). Length is filtered when rendering."""
+    found: dict[str, Example] = {}
+    for sense in senses:
+        if "form-of" in _tags(sense):
+            continue
+        for example in _dicts(sense.get("examples")):
+            text = _text(example.get("text"))
+            translation = _text(example.get("translation")) or _text(example.get("english"))
+            if example.get("type") == "example" and text and translation:
+                found.setdefault(text, Example(text, translation))
+    return tuple(found.values())
 
 
 def _cognates(templates: list[Json]) -> tuple[Cognate, ...]:
@@ -245,6 +324,21 @@ def _pie_forms(templates: list[Json]) -> tuple[PieForm, ...]:
     return tuple(forms.values())
 
 
+def _chain(templates: list[Json]) -> tuple[ChainLink, ...]:
+    """The inh/der/bor chain from `ru` in listed order, first term per language only
+    (drops repeats such as inh+ and side notes such as идти's *šьdlъ) (D28)."""
+    links: dict[str, ChainLink] = {}
+    for template in templates:
+        args = template.get("args")
+        if template.get("name") not in _CHAIN_TEMPLATES or not isinstance(args, dict):
+            continue
+        lang = _text(args.get("2"))
+        term = _text(args.get("3"))
+        if args.get("1") == "ru" and lang and term and term != "-":
+            links.setdefault(lang, ChainLink(lang, term))
+    return tuple(links.values())
+
+
 def _ancestor(templates: list[Json]) -> Ancestor | None:
     """The oldest ancestor named in the chain: highest age rank, first listed on a tie."""
     best: Ancestor | None = None
@@ -270,7 +364,8 @@ def parse_entry(raw: Json) -> Entry | None:
     pos = _text(raw.get("pos"))
     if raw.get("lang_code") != "ru" or not word or not pos:
         return None
-    glosses = _glosses(_dicts(raw.get("senses")))
+    senses = _dicts(raw.get("senses"))
+    glosses = _glosses(senses)
     if not glosses:
         return None
     forms = _dicts(raw.get("forms"))
@@ -286,11 +381,16 @@ def parse_entry(raw: Json) -> Entry | None:
         etymology_number=_etymology_number(raw.get("etymology_number")),
         etymology_text=etymology_text,
         aspect=_aspect(pos, own_tags, _dicts(raw.get("head_templates"))),
-        glosses=glosses,
+        glosses=tuple(glosses),
         aspect_partners=_partners(forms, word) if pos == "verb" else (),
         cognates=_cognates(templates),
         pie_forms=_pie_forms(templates),
         ancestor=_ancestor(templates),
+        raw_glosses=tuple(glosses.values()),
+        present_forms=_present_forms(forms) if pos == "verb" else None,
+        components=_components(templates),
+        chain=_chain(templates),
+        examples=_examples(senses),
     )
 
 
@@ -334,8 +434,11 @@ def _insert(con: sqlite3.Connection, first_id: int, batch: list[Entry]) -> None:
             ),
         )
         con.executemany(
-            "INSERT INTO sense VALUES (?, ?, ?)",
-            [(entry_id, i, g) for i, g in enumerate(entry.glosses)],
+            "INSERT INTO sense VALUES (?, ?, ?, ?)",
+            [
+                (entry_id, i, g, r)
+                for i, (g, r) in enumerate(zip(entry.glosses, entry.raw_glosses, strict=True))
+            ],
         )
         con.executemany(
             "INSERT INTO aspect_partner VALUES (?, ?, ?, ?)",
@@ -351,6 +454,23 @@ def _insert(con: sqlite3.Connection, first_id: int, batch: list[Entry]) -> None:
         con.executemany(
             "INSERT INTO pie_form VALUES (?, ?, ?, ?)",
             [(entry_id, i, f.form, f.kind) for i, f in enumerate(entry.pie_forms)],
+        )
+        if p := entry.present_forms:
+            con.execute(
+                "INSERT INTO present_forms VALUES (?, ?, ?, ?)",
+                (entry_id, p.first_sg, p.second_sg, p.third_pl),
+            )
+        con.executemany(
+            "INSERT INTO etymology_component VALUES (?, ?, ?)",
+            [(entry_id, i, part) for i, part in enumerate(entry.components)],
+        )
+        con.executemany(
+            "INSERT INTO etymology_chain VALUES (?, ?, ?, ?)",
+            [(entry_id, i, link.lang, link.term) for i, link in enumerate(entry.chain)],
+        )
+        con.executemany(
+            "INSERT INTO example VALUES (?, ?, ?, ?)",
+            [(entry_id, i, x.text, x.translation) for i, x in enumerate(entry.examples)],
         )
 
 
