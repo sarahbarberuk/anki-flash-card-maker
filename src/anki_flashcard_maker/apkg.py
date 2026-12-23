@@ -1,4 +1,4 @@
-"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25, card design D27, D35, D40).
+"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25; card design D27, D35, D42).
 
 This is the only module that touches genanki, which has no type hints.
 """
@@ -21,6 +21,32 @@ MODEL_ID = 1_734_598_203
 MODEL_NAME = "ankimaker Russian (v3)"
 AMBIGUOUS_TAG = "ambiguous"
 AI_RESOLVED_TAG = "ai-resolved-ambiguity"
+
+
+# Swaps each <audio> player for a small play button (D42). If scripts do not run, the plain
+# player stays. A real <button> with class "tappable" is what the phone apps leave alone when
+# deciding whether a tap flips the card. The blur keeps the space bar for "Show answer".
+# Must not contain doubled braces: Anki would read them as a field.
+AUDIO_SCRIPT = """<script>
+document.querySelectorAll(".audio audio[controls]").forEach(function (player) {
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "play tappable";
+  button.setAttribute("aria-label", "Play audio");
+  button.innerHTML =
+    '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/>' +
+    '<path d="M24 18 L48 32 L24 46 Z"/></svg>';
+  button.onclick = function (event) {
+    event.stopPropagation();
+    button.blur();
+    document.querySelectorAll(".audio audio").forEach(function (other) { other.pause(); });
+    player.currentTime = 0;
+    player.play();
+  };
+  player.removeAttribute("controls");
+  player.after(button);
+});
+</script>"""
 
 
 def _face(*, answer: bool) -> str:
@@ -51,13 +77,14 @@ def _face(*, answer: bool) -> str:
     )
 
 
-FRONT = _face(answer=False)
+FRONT = _face(answer=False) + "\n" + AUDIO_SCRIPT
 
 BACK = (
     '<details class="etymology"><summary>Etymology</summary>'
     '<div class="ety-body">{{Etymology}}</div></details>\n'
     + _face(answer=True)
-    + "\n<footer>Wiktionary, CC BY-SA 4.0</footer>"
+    + "\n<footer>Wiktionary, CC BY-SA 4.0</footer>\n"
+    + AUDIO_SCRIPT
 )
 
 CSS = """\
@@ -103,10 +130,12 @@ hr.dash.short { width: 50%; }
 .example { font-size: 1.25em; }
 .translation { margin-top: 0.3em; color: #666; }
 .audio { margin-left: 0.3em; white-space: nowrap; }
+.audio audio[controls] { height: 32px; max-width: 45%; vertical-align: middle; }
+.play { margin: 0; padding: 0.15em; border: none; background: none; cursor: pointer; }
 .replay-button { margin: 0 0.1em; text-decoration: none; }
-.replay-button svg { width: 26px; height: 26px; vertical-align: middle; }
-.replay-button svg circle { fill: #fff; stroke: #4a6ee0; }
-.replay-button svg path { fill: #4a6ee0; stroke: #4a6ee0; }
+.play svg, .replay-button svg { width: 26px; height: 26px; vertical-align: middle; }
+.play svg circle, .replay-button svg circle { fill: #fff; stroke: #4a6ee0; stroke-width: 3; }
+.play svg path, .replay-button svg path { fill: #4a6ee0; stroke: #4a6ee0; }
 details.etymology {
   max-width: 30em;
   margin: 0.2em auto;
@@ -138,7 +167,7 @@ footer { margin-top: 1em; font-size: 0.65em; color: #999; }
 .nightMode .aspects { color: #ccc; }
 .nightMode .translation, .nightMode .pron, .nightMode .asp { color: #aaa; }
 .nightMode hr.dash { border-top-color: #666; }
-.nightMode .replay-button svg circle { fill: #2c2f35; }
+.nightMode .play svg circle, .nightMode .replay-button svg circle { fill: #2c2f35; }
 """
 
 MODEL = genanki.Model(
@@ -167,13 +196,18 @@ def _tags(note: NoteData) -> list[str]:
 
 
 def write_apkg(
-    notes: Iterable[NoteData], path: Path, deck_name: str, media: Iterable[Path] = ()
+    notes: Iterable[NoteData],
+    path: Path,
+    deck_name: str,
+    media: Iterable[Path] = (),
+    *,
+    autoplay: bool = False,
 ) -> int:
     """Write the notes and their audio files (`media`) to `path` as one deck. Returns the
     number of notes written."""
     deck = genanki.Deck(deck_id(deck_name), deck_name)
     for note in notes:
-        fields = render_fields(note)
+        fields = render_fields(note, autoplay=autoplay)
         deck.add_note(
             genanki.Note(
                 model=MODEL,

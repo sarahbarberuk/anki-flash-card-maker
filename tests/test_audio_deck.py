@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 from fake_ai import FakeBackend, echo_lemma
 from fake_tts import FakeTTS
 
-from anki_flashcard_maker.apkg import MODEL, MODEL_ID, MODEL_NAME, note_guid
+from anki_flashcard_maker.apkg import AUDIO_SCRIPT, MODEL, MODEL_ID, MODEL_NAME, note_guid
 from anki_flashcard_maker.audio.client import DEFAULT_VOICE, TTSRefused, choose_voice
 from anki_flashcard_maker.audio.deck import plan_audio
 from anki_flashcard_maker.cli import main
@@ -19,6 +20,10 @@ from anki_flashcard_maker.notes import FIELDS, CardExample, build_notes, spoken_
 from anki_flashcard_maker.pipeline import extract_lemmas
 from anki_flashcard_maker.resolution import resolve_occurrences
 from anki_flashcard_maker.wiktionary.lookup import WiktionaryDB
+
+
+def _sources(html: str) -> list[str]:
+    return re.findall(r'<audio src="([^"]+)" controls preload="none"></audio>', html)
 
 
 def _args(tmp_path: Path, db_path: Path, text: str, *extra: str) -> list[str]:
@@ -98,17 +103,38 @@ def test_deck_with_audio(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFi
     assert len(tts.calls) == 3
     notes, media = _read(tmp_path / "out.apkg", tmp_path)
     fields = notes[note_guid("находить")]
-    words = fields["WordAudio"].removeprefix("[sound:").removesuffix("]").split("][sound:")
+    words = _sources(fields["WordAudio"])
     assert len(words) == 2
     assert "находить" in media[words[0]].decode() and "найти" in media[words[1]].decode()
-    sentence = fields["SentenceAudio"].removeprefix("[sound:").removesuffix("]")
+    (sentence,) = _sources(fields["SentenceAudio"])
     assert set(media) == {*words, sentence}
+    assert "[sound:" not in "".join(fields.values())
     assert DEFAULT_VOICE in capsys.readouterr().out
     # The same text again sends nothing.
     again = FakeTTS()
     assert main(args, ai_backend=FakeBackend(echo_lemma), tts_backend=again) == 0
     assert again.calls == []
     assert "0 character(s) sent" in capsys.readouterr().out
+
+
+def test_autoplay_option_reuses_the_same_clips(tmp_path: Path, db_path: Path) -> None:
+    args = _args(tmp_path, db_path, "Он находит.")
+    assert main(args, ai_backend=FakeBackend(echo_lemma), tts_backend=FakeTTS()) == 0
+    clicked, clicked_media = _read(tmp_path / "out.apkg", tmp_path)
+    tts = FakeTTS()
+    assert main([*args, "--autoplay"], ai_backend=FakeBackend(echo_lemma), tts_backend=tts) == 0
+    assert tts.calls == []
+    auto, auto_media = _read(tmp_path / "out.apkg", tmp_path)
+    assert auto_media == clicked_media
+    guid = note_guid("находить")
+    names = _sources(clicked[guid]["WordAudio"])
+    assert auto[guid]["WordAudio"] == "".join(f"[sound:{n}]" for n in names)
+    assert "<audio" not in auto[guid]["SentenceAudio"]
+
+
+def test_script_is_not_read_as_a_template_field() -> None:
+    assert not {"{{", "}}"} & {AUDIO_SCRIPT[i : i + 2] for i in range(len(AUDIO_SCRIPT))}
+    assert "autoplay" not in AUDIO_SCRIPT
 
 
 def test_another_voice_changes_only_the_audio(tmp_path: Path, db_path: Path) -> None:

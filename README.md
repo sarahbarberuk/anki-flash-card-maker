@@ -107,8 +107,9 @@ place and keep their review progress. Only the notes in that file change. Import
 `--no-audio` removes the sound from its notes. After changing the voice, Tools → Check Media
 in Anki clears out the old files.
 
-Anki plays the sounds automatically on both sides. To stop that, turn on "Don't play audio
-automatically" in the deck's options.
+Sound plays only when a play button is clicked, whatever Anki's settings. Anki's replay key (R) does not
+work for it. For sound that plays by itself, as Anki normally does, make the deck with `--autoplay`.
+To switch cards already in Anki either way, make the deck again and import it.
 
 To compare voices and check the stress before making a deck:
 

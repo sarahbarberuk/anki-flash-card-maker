@@ -39,7 +39,7 @@ FIELDS = (
     "Etymology",
     # D35: "ai" when the note has an example (all examples are AI-written, D33); not shown.
     "ExampleSource",
-    # D38: [sound:…] tags, or empty when there is no audio.
+    # D38, D42: <audio> or [sound:…] tags, or empty when there is no audio.
     "WordAudio",
     "SentenceAudio",
 )
@@ -393,7 +393,15 @@ def _etymology(note: NoteData) -> str:
     return "".join(blocks)
 
 
-def render_fields(note: NoteData) -> dict[str, str]:
+def _audio_html(file_name: str, *, autoplay: bool) -> str:
+    """One clip (D42). Anki plays [sound:…] by itself; an <audio> tag waits for a click. Both
+    are media references to Anki, as long as the whole tag is in the field."""
+    if autoplay:
+        return f"[sound:{file_name}]"
+    return f'<audio src="{file_name}" controls preload="none"></audio>'
+
+
+def render_fields(note: NoteData, *, autoplay: bool = False) -> dict[str, str]:
     """HTML for each field in `FIELDS`; empty string where there is no data."""
     entries = note.entries
     example = note.example
@@ -407,6 +415,8 @@ def render_fields(note: NoteData) -> dict[str, str]:
         "Answer": escape(short_answer(entries)),
         "Etymology": _etymology(note),
         "ExampleSource": "ai" if example else "",
-        "WordAudio": "".join(f"[sound:{name}]" for name in note.word_audio),
-        "SentenceAudio": f"[sound:{note.sentence_audio}]" if note.sentence_audio else "",
+        "WordAudio": "".join(_audio_html(n, autoplay=autoplay) for n in note.word_audio),
+        "SentenceAudio": (
+            _audio_html(note.sentence_audio, autoplay=autoplay) if note.sentence_audio else ""
+        ),
     }

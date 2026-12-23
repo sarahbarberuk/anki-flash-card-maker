@@ -7,6 +7,7 @@ Anki's library is large, so it is not a project dependency and this file is skip
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,7 +88,7 @@ def _voices(col: Any) -> set[str]:
     """The voice in every media file the notes use (FakeTTS returns the SSML it was sent)."""
     found = set()
     for word, sentence in _audio(col).values():
-        for name in (word + sentence).removeprefix("[sound:").removesuffix("]").split("][sound:"):
+        for name in re.findall(r"ankimaker-\w+\.mp3", word + sentence):
             data = (Path(col.media.dir()) / name).read_bytes().decode()
             found.add(data.split('<voice name="')[1].split('"')[0])
     return found
@@ -130,4 +131,27 @@ def test_adding_audio_to_a_silent_deck_keeps_progress(
     assert _progress(col) == before
     assert all(word and sentence for word, sentence in _audio(col).values())
     card = col.get_card(col.find_cards("")[0])
-    assert len(card.question_av_tags()) >= 2  # Anki finds the sounds on the front
+    assert card.question_av_tags() == card.answer_av_tags() == []
+
+
+def test_autoplay_cards_already_studied_become_click_to_play(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db_path: Path, col: Any
+) -> None:
+    _import(col, _deck(monkeypatch, tmp_path, db_path, 0, "--autoplay"))
+    card_ids = list(col.find_cards(""))
+    assert all(len(col.get_card(c).question_av_tags()) >= 2 for c in card_ids)
+    _study(col)
+    before = _progress(col)
+    files = {p.name for p in Path(col.media.dir()).iterdir()}
+
+    log = _import(col, _deck(monkeypatch, tmp_path, db_path, 1))
+    assert len(log.new) == 0 and len(log.updated) == col.note_count()
+    assert _progress(col) == before
+    assert [m["id"] for m in _ours(col)] == [MODEL_ID]
+    for card_id in card_ids:  # Anki has nothing left to play by itself
+        card = col.get_card(card_id)
+        assert card.question_av_tags() == card.answer_av_tags() == []
+        assert "<audio src=" in card.question() and "<audio src=" in card.answer()
+    assert {p.name for p in Path(col.media.dir()).iterdir()} == files  # same media, no copies
+    check = col.media.check()
+    assert list(check.unused) == [] and list(check.missing) == []

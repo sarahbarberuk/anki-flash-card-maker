@@ -277,7 +277,7 @@ def _cmd_deck(
             print(f"error: {err}", file=sys.stderr)
             return 1
         audio = outcome, chars
-    count = write_apkg(notes, Path(args.out), args.deck_name, media)
+    count = write_apkg(notes, Path(args.out), args.deck_name, media, autoplay=args.autoplay)
     ambiguous = sum(n.ambiguous for n in notes)
     resolved = sum(n.ai_resolved for n in notes)
     examples = sum(n.example is not None for n in notes)
@@ -431,6 +431,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--ai-cache", default=str(DEFAULT_CACHE_PATH), help="AI result cache (SQLite) path"
     )
     p.add_argument("--no-audio", action="store_true", help="make cards without sound")
+    p.add_argument(
+        "--autoplay",
+        action="store_true",
+        help="let Anki play the audio by itself (default: only when a play button is clicked)",
+    )
     p.add_argument(
         "--voice",
         help=f"Azure voice (default: AZURE_SPEECH_VOICE from .env, else {DEFAULT_VOICE})",

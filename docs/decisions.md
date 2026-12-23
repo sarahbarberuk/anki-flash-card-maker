@@ -496,6 +496,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   (would miss use from elsewhere; Azure's portal shows it).
 
 ## D38. What WordAudio and SentenceAudio contain
+- **Status:** The `[sound:…]` tags are superseded by D42 (used only with `--autoplay`). The rest stands.
 - **Date:** 2026-12-23
 - **Decision:**
   - **WordAudio:** `[sound:…]` tags for the spoken forms, in card order. For a verb: the first
@@ -546,3 +547,25 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   that Azure ignores the mark is not confirmed. Marks are not used either way.
 - **Alternatives:** A fixed voice (changing it would need a code edit). Naming files by word only (a new
   voice would clash with the old files in Anki).
+
+## D42. Audio plays only when its button is clicked
+- **Date:** 2026-12-23
+- **Decision:** Each clip is a whole `<audio src="…" controls preload="none"></audio>` tag in the note's field.
+  A script in the card template replaces each player with a small play button; if scripts do not run,
+  the browser's own player stays. `deck --autoplay` writes `[sound:…]` tags instead, as before. The template is
+  the same for both, and so are the clips, so switching sends nothing to Azure.
+- **Why:** The learner must not have to change Anki's settings, and an `.apkg` cannot safely change them.
+  Anki plays every `[sound:…]` tag by itself but ignores `<audio>`. Anki does count `<audio src>` as a media
+  reference when the whole tag is in the field, so the file is imported and not listed as unused.
+  A real `<button>` with class `tappable` is used because AnkiDroid's reviewer script leaves those alone
+  when a tap would flip the card.
+- **Checked:** With Anki 26.11's importer, the first real deck (71 notes, autoplay) with eight reviews done,
+  re-imported in the new form: 0 new, 71 updated, cards and review log identical, sounds Anki would play by itself
+  156 → 0, the same 154 media files, none unused or missing. `tests/test_reimport.py` repeats this on
+  a small deck. The rendered card was clicked in Qt WebEngine (Anki desktop's engine), Chromium and WebKit:
+  silent until clicked, one clip at a time.
+- **UNVERIFIED:** the full Anki desktop window, AnkiDroid and AnkiMobile on real devices.
+- **Known cost:** Anki does not see these clips as audio, so its replay key (R), "Replay audio" and
+  auto-advance's "wait for audio" do nothing for them.
+- **Alternatives:** Turning autoplay off in the deck options (a setting, per person). `[sound:…]` with the
+  template hiding it (still plays). Only the file name in the field and the tag in the template (Anki would list the file as unused). Anki's native player without a script (bulky).
