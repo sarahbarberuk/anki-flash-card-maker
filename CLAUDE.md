@@ -7,16 +7,21 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 - Python package: `anki_flashcard_maker` (in `src/`). CLI command: `ankimaker`.
 
 ## Data rules (non-negotiable)
-- Wiktionary data takes priority over the LLM. The LLM fills gaps (example sentences,
-  choosing between ambiguous parses) and never overrides a Wiktionary field.
+- Wiktionary data takes priority over the LLM. The LLM chooses between ambiguous parses and
+  never overrides a Wiktionary field. Exception, by the learner's choice (docs/decisions.md
+  D33): every card's example sentence and its translation are AI-written, and Wiktionary
+  examples are not used on cards.
 - Never invent cognates or etymologies. Etymology comes only from Wiktionary's
   etymology_text. If there is none, show nothing.
 - One note per base form (lemma). Homographs that share a lemma (e.g. за́мок / замо́к)
   go on the same note as separate senses, not on separate notes.
-- Stress marks come from Wiktionary, never guessed.
-- Until phase 3, an ambiguous word takes pymorphy3's top-scored reading and its note is
-  tagged `ambiguous` (docs/decisions.md D24). Words with no Wiktionary entry get no card;
-  they are listed instead.
+- Stress marks come from Wiktionary, never guessed. AI sentences carry no stress marks.
+- An ambiguous word is resolved by the LLM per occurrence, from its sentence, then the stopword
+  and name filters run again on the chosen lemma (D32). With `--no-ai`, past the call cap, or
+  on an invalid answer it takes pymorphy3's top-scored reading and the note is tagged
+  `ambiguous` (D24). Words with no Wiktionary entry get no card; they are listed instead.
+- AI calls are batched, every valid result is cached locally, each run has a hard call cap, and
+  tests never call the real API (D34).
 
 ## Secrets
 - Secrets (ANTHROPIC_API_KEY, TTS service credentials, app password) live in `.env` only.
@@ -29,8 +34,8 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 
 ## Roadmap
 1. Python CLI: tokenize, lemmatize (pymorphy3), filter stopwords, dedupe; kaikki → SQLite. (done)
-2. .apkg export via genanki, Wiktionary data only (no AI, no audio): `ankimaker deck`.  ← current
-3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences.
+2. .apkg export via genanki, Wiktionary data only (no AI, no audio): `ankimaker deck`. (done)
+3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences.  ← current
 4. Audio via a TTS service (provider to be decided), as an extension.
 5. Next.js + FastAPI on Vercel Hobby: password login, daily card limit.
 

@@ -5,9 +5,9 @@ base form (lemma) with pymorphy3, drops stopwords and people's names, and looks 
 a local SQLite copy of English Wiktionary's Russian entries (stress marks, glosses, aspect
 partners, etymology).
 
-This is phase 2 of 5: the command line tool, the dictionary database and `.apkg` export using
-Wiktionary data only. AI (resolving ambiguous words, example sentences), audio and a web app
-come later (see the roadmap in `CLAUDE.md`).
+This is phase 3 of 5: the command line tool, the dictionary database, `.apkg` export, and AI
+(Claude Haiku) to resolve ambiguous words and write an example sentence for every card. Audio
+and a web app come later (see the roadmap in `CLAUDE.md`).
 
 ## Run it
 
@@ -51,18 +51,41 @@ uv run ankimaker deck text.txt -o russian.apkg --deck-name "Russian"
 ```
 
 The front shows a part-of-speech badge (v / n / adj / adv), the stressed word and, for verbs,
-both aspects (impf / pf) and the я / ты / они present forms of the imperfective, plus a short
-Wiktionary example sentence (5–12 words) when there is one. The back opens with a collapsed
-"Etymology" section: every meaning, then either the parts the word is built from (на- + ходи́ть,
-each with its own meanings) or its ancestor chain (← Proto-Slavic *znati ← …), and
-English/French/German cognates. Below it the front is repeated with the answer (the first
+both aspects (impf / pf) and the я / ты / они present forms of the imperfective, plus an
+AI-written example sentence (5–12 words, basic vocabulary, no stress marks). The back opens
+with a collapsed "Etymology" section: every meaning, then either the parts the word is built
+from (на- + ходи́ть, each with its own meanings) or its ancestor chain (← Proto-Slavic *znati
+← …), and English/French/German cognates. Below it the front is repeated with the answer (the first
 meaning of each entry, e.g. "castle / lock") and the example's English translation. Everything
-comes from Wiktionary; a card shows only what Wiktionary has. Decks made before this design used
-an older note type: delete those cards before importing a new deck. Words whose base form is
-ambiguous (стали: стать or сталь) use pymorphy3's most likely reading for now and are tagged
-`ambiguous`, so you can check them in the browser. Words with no Wiktionary entry get no card
-and are listed at the end. Importing again updates existing cards instead of duplicating them.
-`--keep-stopwords` and `--keep-names` work as for `lemmas`.
+except the example sentence and its translation comes from Wiktionary. Decks made before the
+current note type (v3) used an older one: delete those cards before importing a new deck. Words
+whose base form is ambiguous (стали: стать or сталь) are resolved by the AI from the sentence
+they appear in and tagged `ai-resolved-ambiguity`; if the AI is off or capped they use
+pymorphy3's most likely reading and are tagged `ambiguous`, so you can check them in the
+browser. Words with no Wiktionary entry get no card and are listed at the end. Importing again
+updates existing cards instead of duplicating them. `--keep-stopwords` and `--keep-names` work as for `lemmas`.
+
+### AI setup and cost controls
+
+The `deck` command calls the Anthropic API (model `claude-haiku-5-5`). Put your key in `.env`
+in the directory you run from (copy `.env.example`), or set `ANTHROPIC_API_KEY` in the
+environment:
+
+```sh
+cp .env.example .env   # then fill in ANTHROPIC_API_KEY
+```
+
+- Work is batched: one call resolves all ambiguous words (up to 50 per call), then one call per
+  50 notes writes the sentences. A text giving 89 notes needs three calls.
+- Every valid result is cached in `data/ai_cache.sqlite` (`--ai-cache PATH` to move it), so
+  running the same text again costs nothing. Rejected sentences are not cached; they are retried
+  once in the same run and listed if they still fail.
+- `--max-api-calls N` (default 10) is a hard cap per run. Past it, words fall back as with
+  `--no-ai`, and the command says which.
+- `--dry-run` prints the prompts and the exact JSON each call would send, the cache hits and the
+  call count, then exits without calling the API or writing anything.
+- `--no-ai` makes cards with no AI at all: no example sentence, ambiguous words take the top
+  reading. No key is needed.
 
 Tests and checks: `uv run pytest`, `uv run ruff check`, `uv run mypy src`.
 
