@@ -1,0 +1,34 @@
+"""SSML for one clip. Azure bills every character inside <voice>, markup included."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from xml.sax.saxutils import escape, quoteattr
+
+
+@dataclass(frozen=True, slots=True)
+class Clip:
+    """One piece of speech: the voice and what goes inside its <voice> element."""
+
+    voice: str
+    body: str
+
+    @property
+    def chars(self) -> int:
+        """Billable characters: every code point of the body (D39)."""
+        return len(self.body)
+
+    @property
+    def ssml(self) -> str:
+        return (
+            '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ru-RU">'
+            f"<voice name={quoteattr(self.voice)}>{self.body}</voice></speak>"
+        )
+
+
+def text_body(text: str) -> str:
+    return escape(text)
+
+
+def phoneme_body(text: str, ipa: str) -> str:
+    return f'<phoneme alphabet="ipa" ph={quoteattr(ipa)}>{escape(text)}</phoneme>'

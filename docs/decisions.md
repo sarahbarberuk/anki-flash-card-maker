@@ -54,7 +54,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** Hand-written minimal JSON (risks testing against a shape the real data doesn't have).
 
 ## D9. The TTS provider is undecided
-- **Status:** Phase number changed by D23: TTS is now phase 4.
+- **Status:** Superseded by D36 (Azure Speech). Phase number changed by D23: TTS is now phase 4.
 - **Date:** 2026-12-19
 - **Decision:** The roadmap and docs say "a TTS service (provider to be decided)". No provider-specific secrets are named.
 - **Why:** The choice is deferred to phase 3.
@@ -457,3 +457,40 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   /v/, что with /ʂ/).
 - **Alternatives:** Spelling-to-IPA rules over the stressed form (our own guesswork for irregular
   words). Storing the regional variants too (nothing uses them).
+
+## D36. Audio comes from Azure Speech, with stress set by IPA phonemes
+- **Date:** 2026-12-23
+- **Status:** Voice and stress method to be confirmed by ear with `audio-sample`. Supersedes D9.
+- **Decision:** Speech is made by Azure Speech (free F0 tier) through its REST API, using the standard
+  library's `urllib`, as 24 kHz 48 kbit/s mono MP3. `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` are read
+  at run time from the environment or `.env`; the key is never logged, and redirects are refused so
+  it cannot reach another host. The default voice is `ru-RU-SvetlanaNeural`.
+  - **Stress:** a word is sent as `<phoneme alphabet="ipa">`, using Wiktionary's IPA (D37) mapped to
+    the phones Azure documents for ru-RU (ɐ→ʌ, e→ɛ, o/ɵ→ɔ, æ→a, ʊ/ʉ→u, ɫ→l; long consonants
+    other than щ shortened; optional sounds in brackets dropped) with every syllable dotted. It is used only if every
+    phone is in Azure's table and the syllable count and stress agree with the stressed spelling.
+    Otherwise the plain word is sent and the voice chooses. This gives an IPA for 95% of single-word
+    nouns, verbs, adjectives and adverbs in the full DB (48,854 of 51,380).
+  - **`ankimaker audio-sample`** reads words and sentences three ways (plain, U+0301 mark, IPA) with one
+    or more voices, by default Svetlana and Dmitry, so the learner can judge before any deck is made.
+- **Why:** F0 is free and has Russian neural voices. Microsoft documents a ru-RU phone set but says
+  nothing about stress marks in Russian text; one third-party project (github.com/gdainti/ru-stress-ipa)
+  reports, by ear, that Azure ignores U+0301 and follows dotted IPA. An unknown phone makes Azure
+  reject the request, hence the strict check.
+- **Alternatives:** U+0301 in the text (reported ignored). A custom lexicon (must be hosted at a public URL).
+  The Azure Speech SDK (a large native dependency for one HTTP call).
+
+## D39. Audio cost controls: a file cache, a character cap and pacing
+- **Date:** 2026-12-23
+- **Decision:** Each clip is stored in `data/audio/` (gitignored, `--audio-cache` to move it) under a name
+  that is a hash of the voice, output format and SSML content, so nothing is generated twice and a
+  changed voice or pronunciation gets a new file. Failed or empty replies are not stored.
+  `--max-tts-chars` (default 50,000) is a hard cap per run on characters sent, counted as Azure bills
+  them: everything inside `<voice>`, `<phoneme>` markup included. Retries count again. Requests are
+  paced to F0's 20 per 60 seconds; HTTP 429 is retried twice, waiting as long as Azure asks. A used-up
+  quota, a refusal or an unreachable service stops the run's requests. `--dry-run` shows what would be sent.
+- **Why:** F0 allows 500,000 characters a month; the default cap is a tenth of that. The cap is per run:
+  the tool does not track the monthly total.
+- **Alternatives:** Counting only spoken letters (undercounts: a phoneme-tagged word is about 55
+  characters). No pacing, relying on 429 retries (slower and wasteful). Tracking the month's total locally
+  (would miss use from elsewhere; Azure's portal shows it).

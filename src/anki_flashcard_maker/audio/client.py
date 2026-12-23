@@ -1,0 +1,143 @@
+"""The Azure Speech backend, over its REST API (docs/decisions.md D36).
+
+The key and region come from the environment, or from a `.env` file in the current directory,
+at run time. The key is never logged, printed or put in an error. Tests replace the backend
+with a fake (`TTSBackend`).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import urllib.error
+import urllib.request
+from email.message import Message
+from typing import IO, Protocol
+
+from dotenv import find_dotenv, load_dotenv
+
+DEFAULT_VOICE = "ru-RU-SvetlanaNeural"
+OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
+F0_REQUESTS_PER_MINUTE = 20
+TIMEOUT_SECONDS = 60
+
+CREDENTIALS_HINT = (
+    "set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env or the environment "
+    "(for decks, --no-audio makes cards without sound)"
+)
+
+
+class TTSCredentialsError(Exception):
+    """No key or region, or Azure rejected them."""
+
+
+class TTSRefused(Exception):
+    """Azure cannot serve further requests (quota used up, access denied, unreachable):
+    stop this run. Clips already made are cached, so running again continues."""
+
+
+class TTSRateLimited(Exception):
+    """HTTP 429. `retry_after` is in seconds, if Azure gave it."""
+
+    def __init__(self, retry_after: float | None = None) -> None:
+        super().__init__("rate limited (HTTP 429)")
+        self.retry_after = retry_after
+
+
+class TTSRequestFailed(Exception):
+    """This one request gave no audio."""
+
+
+class TTSBackend(Protocol):
+    # Pacing limit for this service; None means no pacing.
+    requests_per_minute: int | None
+
+    def synthesize(self, ssml: str) -> bytes:
+        """Return the MP3 for one SSML document."""
+        ...
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would send the key header to another host, so it is an error instead."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> None:
+        return None
+
+
+def _open(request: urllib.request.Request) -> bytes:
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
+        data: bytes = response.read()
+    return data
+
+
+def _retry_after(headers: Message | None) -> float | None:
+    value = headers.get("Retry-After") if headers is not None else None
+    return float(value) if value and value.isdigit() else None
+
+
+class AzureBackend:
+    requests_per_minute: int | None = F0_REQUESTS_PER_MINUTE
+
+    def __init__(self) -> None:
+        self._credentials: tuple[str, str] | None = None
+
+    def _get_credentials(self) -> tuple[str, str]:
+        if self._credentials is None:
+            # override=False (the default): a variable already set in the environment wins.
+            load_dotenv(find_dotenv(usecwd=True))
+            key = os.environ.get("AZURE_SPEECH_KEY", "").strip()
+            region = os.environ.get("AZURE_SPEECH_REGION", "").strip().lower()
+            if not key or not region:
+                raise TTSCredentialsError(f"no Azure Speech credentials: {CREDENTIALS_HINT}")
+            if not re.fullmatch(r"[a-z0-9]+", region):
+                raise TTSCredentialsError(
+                    "AZURE_SPEECH_REGION must be a region name such as westeurope, not a URL"
+                )
+            if not re.fullmatch(r"[\x21-\x7e]+", key):
+                raise TTSCredentialsError("AZURE_SPEECH_KEY contains spaces or odd characters")
+            self._credentials = (key, region)
+        return self._credentials
+
+    def synthesize(self, ssml: str) -> bytes:
+        key, region = self._get_credentials()
+        request = urllib.request.Request(
+            f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1",
+            data=ssml.encode("utf-8"),
+            headers={
+                "Ocp-Apim-Subscription-Key": key,
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": OUTPUT_FORMAT,
+                "User-Agent": "ankimaker",
+            },
+            method="POST",
+        )
+        try:
+            audio = _open(request)
+        except urllib.error.HTTPError as err:
+            if err.code == 401:
+                raise TTSCredentialsError(
+                    f"Azure rejected the key for this region (HTTP 401): {CREDENTIALS_HINT}"
+                ) from None
+            if err.code == 403:
+                raise TTSRefused(
+                    "Azure refused (HTTP 403): the monthly quota may be used up"
+                ) from None
+            if err.code == 429:
+                raise TTSRateLimited(_retry_after(err.headers)) from None
+            raise TTSRequestFailed(f"HTTP {err.code}") from None
+        except OSError:  # URLError, timeouts, dropped connections
+            raise TTSRefused(
+                "could not reach Azure: check the network and AZURE_SPEECH_REGION"
+            ) from None
+        if not audio:
+            raise TTSRequestFailed("empty reply")
+        return audio

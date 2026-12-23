@@ -7,6 +7,8 @@ __pycache__/
 .ruff_cache/
 dist/
 data/raw/
+data/audio/
+audio-samples/
 *.sqlite
 *.sqlite-journal
 

@@ -87,6 +87,26 @@ cp .env.example .env   # then fill in ANTHROPIC_API_KEY
 - `--no-ai` makes cards with no AI at all: no example sentence, ambiguous words take the top
   reading. No key is needed.
 
+### Audio samples (Azure Speech)
+
+Audio is being added (phase 4). Decks have no sound yet; first, judge the voices and the stress.
+Create a free (F0) Speech resource in the Azure portal, put its key and region (such as
+`westeurope`) in `.env` as `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`, then:
+
+```sh
+uv run ankimaker audio-sample --dry-run      # what would be sent, and how many characters
+uv run ankimaker audio-sample                # built-in list, two voices, into audio-samples/
+uv run ankimaker audio-sample замок "Он не может открыть замо́к." --voice ru-RU-DariyaNeural
+```
+
+Each word is read up to three ways: `plain` (the voice chooses the stress), `mark` (with a stress mark
+in the text) and `ipa` (Wiktionary's pronunciation). The capital in the file name is the stressed
+vowel: `02-замОк-Dmitry-ipa.mp3`. In a sentence, only words you mark are changed. Clips are cached in
+`data/audio/`, so nothing is made twice. `--max-tts-chars N` (default 50,000) caps the characters sent
+per run; the free tier allows 500,000 a month and 20 requests a minute.
+
+A database built before phase 4 has no pronunciations: run `build-db` again.
+
 Tests and checks: `uv run pytest`, `uv run ruff check`, `uv run mypy src`.
 
 ## Documentation
