@@ -19,7 +19,7 @@ from anki_flashcard_maker.notes import FIELDS, NoteData, render_fields
 MODEL_ID = 1_734_598_203
 MODEL_NAME = "ankimaker Russian (v3)"
 AMBIGUOUS_TAG = "ambiguous"
-AI_RESOLVED_TAG = "ai-resolved"
+AI_RESOLVED_TAG = "ai-resolved-ambiguity"
 
 
 def _face(*, answer: bool) -> str:

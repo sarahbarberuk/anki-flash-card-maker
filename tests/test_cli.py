@@ -102,7 +102,7 @@ def test_deck(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str])
     captured = capsys.readouterr()
     assert out.is_file()
     assert (
-        f"Wrote 4 notes to {out} (2 tagged ambiguous, 0 tagged ai-resolved, "
+        f"Wrote 4 notes to {out} (2 tagged ambiguous, 0 tagged ai-resolved-ambiguity, "
         "0 with an example sentence)" in captured.out
     )
     assert "AI:" not in captured.out
@@ -149,7 +149,7 @@ def test_deck_with_ai(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixtu
     assert main(args, ai_backend=backend) == 0
     out = capsys.readouterr().out
     assert len(backend.calls) == 2  # one resolution call, one example call
-    assert "tagged ai-resolved" in out and "4 with an example sentence" not in out
+    assert "tagged ai-resolved-ambiguity" in out and "4 with an example sentence" not in out
     assert "AI: 2 call(s) of 10 allowed, 0 cache hit(s)" in out
     again = FakeBackend(echo_lemma)
     assert main(args, ai_backend=again) == 0
@@ -178,7 +178,10 @@ def test_deck_cap_zero_falls_back(
     assert main(args, ai_backend=backend) == 0
     assert backend.calls == []
     captured = capsys.readouterr()
-    assert "1 tagged ambiguous, 0 tagged ai-resolved, 0 with an example sentence" in captured.out
+    assert (
+        "1 tagged ambiguous, 0 tagged ai-resolved-ambiguity, 0 with an example sentence"
+        in captured.out
+    )
     assert "--max-api-calls reached" in captured.err
 
 

@@ -372,8 +372,9 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   (`LemmaOption.is_name`, the D22 rule applied to one option; `--keep-names` and
   `--keep-stopwords` still apply). The occurrence then merges into the note of its lemma, so the
   same word in two sentences can give two notes (стали → стать and сталь). A note with an
-  AI-chosen occurrence is tagged `ai-resolved`; an occurrence that falls back (no AI, cap reached,
-  invalid answer) takes the top reading as in D24 and its note is tagged `ambiguous`.
+  AI-chosen occurrence is tagged `ai-resolved-ambiguity`; an occurrence that falls back (no AI,
+  cap reached, invalid answer) takes the top reading as in D24 and its note is tagged
+  `ambiguous`.
 - **Why:** Context decides the reading, which is what D4 and D13 planned for. Per occurrence
   is correct when a word means different things in different sentences, and all occurrences
   still go in one batched call. The Wiktionary meanings let the model tell стать "become" from
@@ -436,8 +437,8 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   `WordAudio` and `SentenceAudio` (empty until phase 4) are added after `Etymology`. None is
   shown on the card. Because the field list changes, the note type gets a new model ID,
   1734598203, and name "ankimaker Russian (v3)" (as in D27). Note GUIDs are unchanged. Cards
-  from earlier test decks should be deleted before importing. Notes are tagged `ai-resolved`
-  (D32) as well as `ambiguous`.
+  from earlier test decks should be deleted before importing. Notes are tagged
+  `ai-resolved-ambiguity` (D32) as well as `ambiguous`.
 - **Why:** Adding the audio fields now means phase 4 does not change the note type again and
   force another delete and re-import. `ExampleSource` keeps the origin of the sentence on the
   note in case sources are mixed again later.

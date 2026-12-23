@@ -39,7 +39,7 @@ def test_write_apkg(tmp_path: Path) -> None:
     assert [r[1].split("\x1f")[0] for r in rows] == ["до́м", "за́мок", "пять"]
     assert rows[0][2].strip() == ""
     assert rows[1][2].split() == ["ambiguous"]
-    assert rows[2][2].split() == ["ai-resolved"]
+    assert rows[2][2].split() == ["ai-resolved-ambiguity"]
     assert rows[1][0] == note_guid("замок")
     fields = dict(zip(FIELDS, rows[2][1].split("\x1f"), strict=True))
     assert fields["Example"] == "Мне пять лет."

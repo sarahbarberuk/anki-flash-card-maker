@@ -60,10 +60,10 @@ meaning of each entry, e.g. "castle / lock") and the example's English translati
 except the example sentence and its translation comes from Wiktionary. Decks made before the
 current note type (v3) used an older one: delete those cards before importing a new deck. Words
 whose base form is ambiguous (стали: стать or сталь) are resolved by the AI from the sentence
-they appear in and tagged `ai-resolved`; if the AI is off or capped they use pymorphy3's most
-likely reading and are tagged `ambiguous`, so you can check them in the browser. Words with no
-Wiktionary entry get no card and are listed at the end. Importing again updates existing cards
-instead of duplicating them. `--keep-stopwords` and `--keep-names` work as for `lemmas`.
+they appear in and tagged `ai-resolved-ambiguity`; if the AI is off or capped they use
+pymorphy3's most likely reading and are tagged `ambiguous`, so you can check them in the
+browser. Words with no Wiktionary entry get no card and are listed at the end. Importing again
+updates existing cards instead of duplicating them. `--keep-stopwords` and `--keep-names` work as for `lemmas`.
 
 ### AI setup and cost controls
 

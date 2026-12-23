@@ -185,7 +185,7 @@ def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
     examples = sum(n.example is not None for n in notes)
     print(
         f"Wrote {count} notes to {args.out} ({ambiguous} tagged ambiguous, "
-        f"{resolved} tagged ai-resolved, {examples} with an example sentence)"
+        f"{resolved} tagged ai-resolved-ambiguity, {examples} with an example sentence)"
     )
     if report is not None:
         _report_ai(report, budget)
