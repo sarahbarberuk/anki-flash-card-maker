@@ -23,6 +23,10 @@ packages = ["src/anki_flashcard_maker"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+integration = [
+    "anki>=26.11",
+    "playwright>=1.66",
+]
 
 [tool.ruff]
 line-length = 100

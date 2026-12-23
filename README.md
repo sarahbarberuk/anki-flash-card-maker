@@ -125,9 +125,17 @@ vowel: `02-замОк-Dmitry-ipa.mp3`. In a sentence, only words you mark are ch
 
 A database built before phase 4 has no pronunciations: run `build-db` again.
 
-Tests and checks: `uv run pytest`, `uv run ruff check`, `uv run mypy src`. After changing the card
-template, the fields or the audio, also test importing into a real Anki collection:
-`uv run --with anki pytest tests/test_reimport.py`.
+Tests and checks: `uv run pytest`, `uv run ruff check`, `uv run mypy src`. That skips two sets of tests
+that need large packages: importing into a real Anki collection, and clicking the play buttons in a
+browser. Run everything after changing the card template, the fields or the audio:
+
+```sh
+uv run --group integration playwright install --only-shell chromium   # once
+uv run --group integration pytest
+```
+
+GitHub Actions runs everything on each pull request, where a test that cannot run fails instead of
+being skipped. It uses no keys and never calls Azure or Anthropic.
 
 ## Documentation
 

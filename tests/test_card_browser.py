@@ -1,0 +1,133 @@
+"""The play buttons of a real deck's cards, clicked in Chromium (D42, D43).
+
+Playwright is an optional test dependency, so this is skipped without it, except in CI (D43):
+
+    uv run --group integration playwright install --only-shell chromium
+    uv run --group integration pytest tests/test_card_browser.py
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import zipfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fake_ai import FakeBackend, echo_lemma
+from fake_tts import FakeTTS
+
+from anki_flashcard_maker.cli import main
+
+pytest.importorskip("playwright", reason="run with: uv run --group integration pytest")
+
+from playwright.sync_api import Error, Page, sync_playwright
+
+# Every clip on the page: its file, whether it is sounding now, and whether it ever has.
+STATE = """() => [...document.querySelectorAll("audio")].map(a => ({
+  file: a.getAttribute("src"),
+  playing: !a.paused && !a.ended && a.currentTime > 0,
+  played: a.played.length > 0,
+}))"""
+ONLY_PLAYING = (
+    f"n => {{ const s = ({STATE})(); return s.every((a, i) => a.playing === (i === n)) }}"
+)
+
+
+@dataclass
+class Card:
+    front: Path
+    back: Path
+    clips: list[str]  # the files in the order their buttons should appear
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Any]:
+    with sync_playwright() as p:
+        try:
+            # Playing without a click is allowed here, so a card that tries to is caught.
+            chromium = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        except Error as err:
+            if "Executable doesn't exist" not in str(err):
+                raise
+            pytest.skip("no Chromium: uv run playwright install --only-shell chromium")
+        yield chromium
+        chromium.close()
+
+
+@pytest.fixture
+def page(browser: Any) -> Iterator[Page]:
+    page = browser.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    yield page
+    page.close()
+    assert errors == []
+
+
+def _render(template: str, fields: dict[str, str]) -> str:
+    """Fill in an Anki template: {{#Field}}…{{/Field}} and {{Field}}."""
+    section = re.compile(r"\{\{#(\w+)\}\}(.*?)\{\{/\1\}\}", re.DOTALL)
+    while section.search(template):
+        template = section.sub(lambda m: m[2] if fields[m[1]] else "", template)
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: fields[m[1]], template)
+
+
+@pytest.fixture
+def card(tmp_path: Path, db_path: Path) -> Card:
+    """A verb's card from a deck the command wrote: two word clips and a sentence clip."""
+    text, apkg, out = tmp_path / "t.txt", tmp_path / "out.apkg", tmp_path / "card"
+    text.write_text("Он находит.", encoding="utf-8")
+    args = ["deck", str(text), "-o", str(apkg), "--db", str(db_path)]
+    args += ["--ai-cache", str(tmp_path / "ai.sqlite"), "--audio-cache", str(tmp_path / "audio")]
+    tts = FakeTTS(seconds=20)  # long enough to be still playing when the next one is clicked
+    assert main(args, ai_backend=FakeBackend(echo_lemma), tts_backend=tts) == 0
+
+    out.mkdir()
+    with zipfile.ZipFile(apkg) as z:
+        z.extract("collection.anki2", tmp_path)
+        media = {name: z.read(index) for index, name in json.loads(z.read("media")).items()}
+    for name, data in media.items():
+        (out / name).write_bytes(data)
+    con = sqlite3.connect(tmp_path / "collection.anki2")
+    try:
+        (models,) = con.execute("SELECT models FROM col").fetchone()
+        ((mid, flds),) = con.execute("SELECT mid, flds FROM notes").fetchall()
+    finally:
+        con.close()
+    model = json.loads(models)[str(mid)]
+    names = [f["name"] for f in model["flds"]]
+    fields = dict(zip(names, flds.split("\x1f"), strict=True))
+    for side in ("qfmt", "afmt"):
+        body = _render(model["tmpls"][0][side], fields)
+        (out / f"{side}.html").write_text(
+            f'<!DOCTYPE html><meta charset="utf-8"><style>{model["css"]}</style>'
+            f'<body class="card">{body}</body>',
+            encoding="utf-8",
+        )
+
+    def clip(spoken: str) -> str:
+        (name,) = [n for n, data in media.items() if spoken in data.decode(errors="ignore")]
+        return name
+
+    clips = [clip(">находить</phoneme>"), clip(">найти</phoneme>"), clip(f">{fields['Example']}<")]
+    return Card(out / "qfmt.html", out / "afmt.html", clips)
+
+
+@pytest.mark.parametrize("side", ["front", "back"])
+def test_silent_until_clicked_then_one_clip_at_a_time(page: Page, card: Card, side: str) -> None:
+    page.goto(getattr(card, side).as_uri())
+    page.wait_for_timeout(500)
+    state = page.evaluate(STATE)
+    assert [a["file"] for a in state] == card.clips
+    assert not any(a["played"] for a in state)
+
+    buttons = page.get_by_role("button", name="Play audio")
+    assert buttons.count() == len(card.clips)
+    for n in (0, 1, 2, 0):  # back to the first: a clip can be played again
+        buttons.nth(n).click()
+        page.wait_for_function(ONLY_PLAYING, arg=n, timeout=5000)

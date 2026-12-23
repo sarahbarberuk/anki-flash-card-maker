@@ -10,7 +10,7 @@ from email.message import Message
 from pathlib import Path
 
 import pytest
-from fake_tts import FakeTTS
+from fake_tts import FakeTTS, silent_mp3
 
 from anki_flashcard_maker.audio.cache import AudioCache, file_name
 from anki_flashcard_maker.audio.client import (
@@ -178,7 +178,7 @@ def test_cache_names_are_deterministic(tmp_path: Path) -> None:
     assert len({file_name(c) for c in (clip, Clip("other", "дом"), Clip(VOICE, "дым"))}) == 3
     cache = AudioCache(tmp_path / "audio")
     assert cache.get(clip) is None
-    path = cache.put(clip, b"mp3")
+    path = cache.put(clip, silent_mp3())
     assert cache.get(clip) == path
     assert [p.name for p in path.parent.iterdir()] == [file_name(clip)]
 

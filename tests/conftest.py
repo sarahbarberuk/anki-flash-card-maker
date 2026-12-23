@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import anthropic
 import pytest
@@ -9,6 +12,28 @@ from anki_flashcard_maker.lemmatize import Lemmatizer
 from anki_flashcard_maker.wiktionary.load import build_db
 
 FIXTURE = Path(__file__).parent / "fixtures" / "kaikki_sample.jsonl"
+
+
+def _fail_skip_in_ci(report: pytest.CollectReport | pytest.TestReport) -> None:
+    """GitHub sets CI. Nothing may be skipped there: a missing package or browser would
+    otherwise turn whole files off unnoticed (D43)."""
+    if os.environ.get("CI") and report.skipped and not hasattr(report, "wasxfail"):
+        report.outcome = "failed"
+        report.longrepr = f"could not run in CI: {report.longrepr}"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report() -> Generator[None, Any, pytest.CollectReport]:
+    report: pytest.CollectReport = yield
+    _fail_skip_in_ci(report)
+    return report
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport() -> Generator[None, Any, pytest.TestReport]:
+    report: pytest.TestReport = yield
+    _fail_skip_in_ci(report)
+    return report
 
 
 @pytest.fixture(scope="session")

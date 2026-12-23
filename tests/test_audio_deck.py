@@ -105,7 +105,8 @@ def test_deck_with_audio(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFi
     fields = notes[note_guid("находить")]
     words = _sources(fields["WordAudio"])
     assert len(words) == 2
-    assert "находить" in media[words[0]].decode() and "найти" in media[words[1]].decode()
+    said = [media[name].decode(errors="ignore") for name in words]  # MP3 bytes around the SSML
+    assert "находить" in said[0] and "найти" in said[1]
     (sentence,) = _sources(fields["SentenceAudio"])
     assert set(media) == {*words, sentence}
     assert "[sound:" not in "".join(fields.values())

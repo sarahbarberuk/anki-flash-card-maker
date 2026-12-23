@@ -89,7 +89,7 @@ def _voices(col: Any) -> set[str]:
     found = set()
     for word, sentence in _audio(col).values():
         for name in re.findall(r"ankimaker-\w+\.mp3", word + sentence):
-            data = (Path(col.media.dir()) / name).read_bytes().decode()
+            data = (Path(col.media.dir()) / name).read_bytes().decode(errors="ignore")
             found.add(data.split('<voice name="')[1].split('"')[0])
     return found
 

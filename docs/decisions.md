@@ -575,3 +575,17 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   auto-advance's "wait for audio" do nothing for them.
 - **Alternatives:** Turning autoplay off in the deck options (a setting, per person). `[sound:…]` with the
   template hiding it (still plays). Only the file name in the field and the tag in the template (Anki would list the file as unused). Anki's native player without a script (bulky).
+
+## D43. The card script is tested in a browser, and CI runs every test
+- **Date:** 2026-12-23
+- **Decision:** `tests/test_card_browser.py` builds a deck with the real command, renders its card from the
+  `.apkg` and clicks each play button in headless Chromium: silent until clicked, the right clip plays, one at
+  a time. `anki` and `playwright` are in an optional dependency group (`uv run --group integration pytest`).
+  GitHub Actions runs ruff, mypy and the whole suite on each pull request. When `CI` is set, `tests/conftest.py`
+  turns every skip into a failure. The workflow uses no secrets, and tests still cannot reach Azure or Anthropic.
+- **Why:** Deleting `player.play()` from the template passed all the tests, and the Anki import tests were
+  skipped by default, so neither was protected.
+- **Known cost:** The test fills in the template itself, not with Anki's renderer, and Chromium is not AnkiDroid's or
+  AnkiMobile's web view: phones are still unverified (D42).
+- **Alternatives:** Making both packages normal dev dependencies (large downloads for everyone). A list of tests
+  that may not be skipped (a new one could be forgotten).
