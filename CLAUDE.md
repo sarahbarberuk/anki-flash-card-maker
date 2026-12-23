@@ -29,6 +29,13 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 - After changing the card template, run the browser tests too: `uv run --group integration pytest`
   runs everything. CI does the same and fails on any skipped test (D43).
 
+## Testing rules
+- Write the test first and show it failing for the right reason before changing the code.
+- Don't weaken or delete an existing test without telling the user why.
+- Before calling a feature done, break it on purpose in a few ways and show that the tests catch it.
+- Say plainly what hasn't been verified. Never report something as working if you only checked that
+  the code ran.
+
 ## Secrets
 - Secrets (ANTHROPIC_API_KEY, AZURE_SPEECH_KEY, app password) live in `.env` only.
   `.env` is gitignored; commit `.env.example` with empty values. Never log secrets.
@@ -42,8 +49,8 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 1. Python CLI: tokenize, lemmatize (pymorphy3), filter stopwords, dedupe; kaikki → SQLite. (done)
 2. .apkg export via genanki, Wiktionary data only (no AI, no audio): `ankimaker deck`. (done)
 3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences. (done)
-4. Audio via Azure Speech (free F0 tier).  ← current
-5. Next.js + FastAPI on Vercel Hobby: password login, daily card limit.
+4. Audio via Azure Speech (free F0 tier). (done; phones and sentence stress still to be checked, issue #6)
+5. Next.js + FastAPI on Vercel Hobby: password login, daily card limit.  ← next
 
 ## Data
 - Raw kaikki JSONL goes in `data/raw/` and the built DB at `data/ru_wiktionary.sqlite`. Both are gitignored.
