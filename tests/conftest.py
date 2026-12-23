@@ -40,7 +40,7 @@ def no_real_api(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_real_tts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests never call Azure: no credentials, and any request fails loudly."""
-    for var in ("AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION"):
+    for var in ("AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION", "AZURE_SPEECH_VOICE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr("anki_flashcard_maker.audio.client.load_dotenv", lambda *a, **k: False)
 

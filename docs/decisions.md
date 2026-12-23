@@ -460,7 +460,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 
 ## D36. Audio comes from Azure Speech, with stress set by IPA phonemes
 - **Date:** 2026-12-23
-- **Status:** Voice and stress method to be confirmed by ear with `audio-sample`. Supersedes D9.
+- **Status:** Partly confirmed by ear, see D41. Supersedes D9.
 - **Decision:** Speech is made by Azure Speech (free F0 tier) through its REST API, using the standard
   library's `urllib`, as 24 kHz 48 kbit/s mono MP3. `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION` are read
   at run time from the environment or `.env`; the key is never logged, and redirects are refused so
@@ -494,3 +494,55 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Alternatives:** Counting only spoken letters (undercounts: a phoneme-tagged word is about 55
   characters). No pacing, relying on 429 retries (slower and wasteful). Tracking the month's total locally
   (would miss use from elsewhere; Azure's portal shows it).
+
+## D38. What WordAudio and SentenceAudio contain
+- **Date:** 2026-12-23
+- **Decision:**
+  - **WordAudio:** `[sound:…]` tags for the spoken forms, in card order. For a verb: the first
+    imperfective, then the first perfective form (as in the aspect line, whichever aspect the card is
+    for); one tag if it is biaspectual or has no partner. Then every other headword form not said yet, so
+    a homograph note says each (за́мок, замо́к). Each form is sent as IPA (D36) from the Wiktionary
+    entry with that same stressed form. A word of several syllables without a usable IPA is sent plain and
+    listed as "the voice chose the stress".
+  - **SentenceAudio:** the example sentence as plain text; the voice chooses all of its stress.
+  - Play buttons follow the lemma and the sentence, front and back, and are hidden when there is no audio.
+  - Audio is on by default; `--no-audio` turns it off. With no key and uncached clips the command exits 1.
+    If some clips cannot be made, the deck is still written and those notes are listed.
+- **Why:** The learner asked for both aspects in one field. Example sentences carry no stress marks
+  (data rules), and IPA inside a sentence has not been checked by ear.
+- **Open:** a homograph in a sentence (замок) may be read with the wrong stress. Giving that word the IPA of the
+  meaning the sentence was written for (D33) would fix it, once samples 07 and 08 are judged.
+- **Alternatives:** Every aspect partner (some verbs have several; long autoplay). One file with both
+  forms (cannot be replayed separately).
+
+## D40. The note type keeps its ID when audio is added
+- **Date:** 2026-12-23
+- **Decision:** `MODEL_ID` 1734598203 and the name "(v3)" stay. Only the card HTML and CSS changed; the
+  field list, field order and template name did not, and a test pins them.
+- **Why:** Anki's importer compares note types by their fields and templates' identities, not by the template
+  HTML. If those match, a newer import replaces the HTML and CSS, and updates notes with the same GUID
+  without touching their cards. Checked with Anki 26.11's own importer, default options: a deck
+  built by the `main` code, with four reviews done, then re-imported from this branch, gave 0 new notes, 11 of
+  11 updated, one note type, and identical cards and review log, with no full sync forced.
+  `tests/test_reimport.py` repeats this kind of check (`uv run --with anki pytest tests/test_reimport.py`; skipped
+  without Anki's library, which is not a project dependency).
+- **Known cost:** Only notes in the imported file are updated. An import option set to "Never" blocks it.
+  Edits made to the card template in Anki are overwritten. A deck made without audio removes the
+  sound from its notes, so the command warns.
+- **Alternatives:** A new model ID (existing cards would have to be deleted, losing progress).
+
+## D41. The voice is a setting; what has been checked by ear
+- **Date:** 2026-12-23
+- **Decision:** The deck voice is `--voice`, else `AZURE_SPEECH_VOICE` from the environment or `.env`, else
+  `ru-RU-SvetlanaNeural`. The voice is part of the audio file name (D39) but not of the note's GUID, so a deck
+  made with another voice updates the same notes with new files and keeps review progress (tested with Anki's
+  importer, D40). The old voice's files stay in Anki until its Tools → Check Media is used.
+- **Checked:** the project owner, who does not speak Russian, listened to the `ipa` samples of за́мок and
+  замо́к in both voices. за́мок is clearly stressed on the first syllable; замо́к more on the second, with the
+  first still fairly strong. So the IPA method is used for single words.
+- **UNVERIFIED:** the samples of находи́ть, найти́, сего́дня and лёгкий, and all sentences. No Russian speaker has
+  listened yet, and the learner has not chosen a voice.
+- **Also seen:** no `mark` (U+0301) sample was byte-identical to its `plain` one (0 of 14), so the claim in D36
+  that Azure ignores the mark is not confirmed. Marks are not used either way.
+- **Alternatives:** A fixed voice (changing it would need a code edit). Naming files by word only (a new
+  voice would clash with the old files in Anki).

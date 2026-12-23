@@ -48,6 +48,17 @@ class TTSRequestFailed(Exception):
     """This one request gave no audio."""
 
 
+def choose_voice(flag: str | None) -> str:
+    """The voice to use (D41): --voice, else AZURE_SPEECH_VOICE from the environment or .env,
+    else the default."""
+    if not flag:
+        load_dotenv(find_dotenv(usecwd=True))
+    voice = flag or os.environ.get("AZURE_SPEECH_VOICE", "").strip() or DEFAULT_VOICE
+    if not re.fullmatch(r"ru-RU-[A-Za-z0-9:.-]+", voice):
+        raise ValueError(f"not a Russian Azure voice (such as {DEFAULT_VOICE}): {voice}")
+    return voice
+
+
 class TTSBackend(Protocol):
     # Pacing limit for this service; None means no pacing.
     requests_per_minute: int | None

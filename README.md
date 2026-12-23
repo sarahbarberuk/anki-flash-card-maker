@@ -5,9 +5,9 @@ base form (lemma) with pymorphy3, drops stopwords and people's names, and looks 
 a local SQLite copy of English Wiktionary's Russian entries (stress marks, glosses, aspect
 partners, etymology).
 
-This is phase 3 of 5: the command line tool, the dictionary database, `.apkg` export, and AI
-(Claude Haiku) to resolve ambiguous words and write an example sentence for every card. Audio
-and a web app come later (see the roadmap in `CLAUDE.md`).
+This is phase 4 of 5: the command line tool, the dictionary database, `.apkg` export, AI (Claude
+Haiku) to resolve ambiguous words and write an example sentence for every card, and audio (Azure
+Speech). A web app comes later (see the roadmap in `CLAUDE.md`).
 
 ## Run it
 
@@ -87,11 +87,30 @@ cp .env.example .env   # then fill in ANTHROPIC_API_KEY
 - `--no-ai` makes cards with no AI at all: no example sentence, ambiguous words take the top
   reading. No key is needed.
 
-### Audio samples (Azure Speech)
+### Audio (Azure Speech)
 
-Audio is being added (phase 4). Decks have no sound yet; first, judge the voices and the stress.
+Cards get a play button for the word (verbs: imperfective, then perfective) and one for the example
+sentence. Words are pronounced from Wiktionary's IPA; in sentences the voice chooses the stress.
 Create a free (F0) Speech resource in the Azure portal, put its key and region (such as
-`westeurope`) in `.env` as `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`, then:
+`westeurope`) in `.env` as `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`. Then `deck` adds audio by default:
+
+- `--voice NAME`, or `AZURE_SPEECH_VOICE` in `.env`, sets the voice (default `ru-RU-SvetlanaNeural`).
+- `--no-audio` makes cards without sound and needs no Azure key.
+- `--dry-run` also shows the clips, the characters and the minimum time.
+- Clips are cached in `data/audio/`, so nothing is made twice. `--max-tts-chars N` (default 50,000)
+  caps the characters sent per run; the free tier allows 500,000 a month and 20 requests a minute, so
+  a first deck of 90 notes takes ten minutes or more.
+
+**Adding audio, or changing the voice, for cards already in Anki:** run `deck` again on the same text and
+import the new file, with "Update notes" and "Update note types" left at "If newer". Cards are updated in
+place and keep their review progress. Only the notes in that file change. Importing a deck made with
+`--no-audio` removes the sound from its notes. After changing the voice, Tools → Check Media
+in Anki clears out the old files.
+
+Anki plays the sounds automatically on both sides. To stop that, turn on "Don't play audio
+automatically" in the deck's options.
+
+To compare voices and check the stress before making a deck:
 
 ```sh
 uv run ankimaker audio-sample --dry-run      # what would be sent, and how many characters
@@ -101,13 +120,13 @@ uv run ankimaker audio-sample замок "Он не может открыть з
 
 Each word is read up to three ways: `plain` (the voice chooses the stress), `mark` (with a stress mark
 in the text) and `ipa` (Wiktionary's pronunciation). The capital in the file name is the stressed
-vowel: `02-замОк-Dmitry-ipa.mp3`. In a sentence, only words you mark are changed. Clips are cached in
-`data/audio/`, so nothing is made twice. `--max-tts-chars N` (default 50,000) caps the characters sent
-per run; the free tier allows 500,000 a month and 20 requests a minute.
+vowel: `02-замОк-Dmitry-ipa.mp3`. In a sentence, only words you mark are changed.
 
 A database built before phase 4 has no pronunciations: run `build-db` again.
 
-Tests and checks: `uv run pytest`, `uv run ruff check`, `uv run mypy src`.
+Tests and checks: `uv run pytest`, `uv run ruff check`, `uv run mypy src`. After changing the card
+template, the fields or the audio, also test importing into a real Anki collection:
+`uv run --with anki pytest tests/test_reimport.py`.
 
 ## Documentation
 

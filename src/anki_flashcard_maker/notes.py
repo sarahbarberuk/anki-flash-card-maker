@@ -39,7 +39,7 @@ FIELDS = (
     "Etymology",
     # D35: "ai" when the note has an example (all examples are AI-written, D33); not shown.
     "ExampleSource",
-    # D35: empty until phase 4 (audio).
+    # D38: [sound:…] tags, or empty when there is no audio.
     "WordAudio",
     "SentenceAudio",
 )
@@ -118,6 +118,11 @@ class NoteData:
     # Each etymology part (на-, ходи́ть) → its glosses (with qualifiers) from the DB.
     part_glosses: dict[str, tuple[str, ...]] = field(default_factory=dict)
     example: CardExample | None = None
+    # Each spoken form (the word, and a verb's aspect partner) → Wiktionary's IPA for it (D37).
+    pronunciations: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # MP3 file names, set by the audio step (D38).
+    word_audio: tuple[str, ...] = ()
+    sentence_audio: str | None = None
 
 
 @dataclass(slots=True)
@@ -146,6 +151,17 @@ def _imperfective_present(entries: tuple[Entry, ...], db: WiktionaryDB) -> Prese
             if e.present_forms:
                 return e.present_forms
     return None
+
+
+def _pronunciations(entries: tuple[Entry, ...], db: WiktionaryDB) -> dict[str, tuple[str, ...]]:
+    """Wiktionary's IPA for each spoken form, from the entries with that same stressed form."""
+    found: dict[str, tuple[str, ...]] = {}
+    for form in spoken_forms(entries):
+        same = [e for e in entries if e.stressed == form] or [
+            e for e in db.lookup(form) if e.stressed == form
+        ]
+        found[form] = tuple(dict.fromkeys(ipa for e in same for ipa in e.ipa))
+    return found
 
 
 def _part_glosses(entries: tuple[Entry, ...], db: WiktionaryDB) -> dict[str, tuple[str, ...]]:
@@ -202,6 +218,7 @@ def build_notes(
                 p.ai_resolved,
                 present_forms=_imperfective_present(entries, db),
                 part_glosses=_part_glosses(entries, db),
+                pronunciations=_pronunciations(entries, db),
             )
         )
     return notes, skipped
@@ -211,12 +228,16 @@ def lang_name(code: str) -> str:
     return LANG_NAMES.get(code, code)
 
 
-def headword(entries: Iterable[Entry]) -> str:
-    """Distinct stressed forms joined by " / ". An unmarked form (стать, a monosyllable)
+def _headword_forms(entries: Iterable[Entry]) -> list[str]:
+    """Distinct stressed forms. An unmarked form (стать, a monosyllable)
     is left out when a marked form of the same word (ста́ть) is already there."""
     forms = list(dict.fromkeys(e.stressed for e in entries))
     marked = {strip_stress(f) for f in forms if strip_stress(f) != f}
-    return " / ".join(f for f in forms if f != strip_stress(f) or f not in marked)
+    return [f for f in forms if f != strip_stress(f) or f not in marked]
+
+
+def headword(entries: Iterable[Entry]) -> str:
+    return " / ".join(_headword_forms(entries))
 
 
 def _pos_badges(entries: Iterable[Entry]) -> str:
@@ -229,13 +250,8 @@ def _labelled(forms: Iterable[str], label: str) -> str:
     return f'<span class="asp-word">{words}</span> <span class="asp">{label}</span>'
 
 
-def _aspect_pair(entries: Iterable[Entry]) -> str:
-    """Both aspects, imperfective first: находи́ть impf · найти́ pf."""
-    verb = _first_verb(entries)
-    if verb is None or verb.aspect is None:
-        return ""
-    if verb.aspect == "biaspectual":
-        return _labelled([verb.stressed], "impf/pf")
+def _aspect_forms(verb: Entry) -> tuple[list[str], list[str]]:
+    """The imperfective and the perfective forms of a verb and its aspect partners."""
     own = [verb.stressed]
     impf = (
         own
@@ -247,6 +263,28 @@ def _aspect_pair(entries: Iterable[Entry]) -> str:
         if verb.aspect == "pf"
         else [p.partner for p in verb.aspect_partners if p.relation == "perfective"]
     )
+    return impf, pf
+
+
+def spoken_forms(entries: tuple[Entry, ...]) -> list[str]:
+    """The forms to say, in card order (D38): for a verb the first imperfective, then the
+    first perfective; then every headword form not said yet (за́мок, замо́к)."""
+    forms: list[str] = []
+    verb = _first_verb(entries)
+    if verb is not None and verb.aspect in ("impf", "pf"):
+        impf, pf = _aspect_forms(verb)
+        forms = [*impf[:1], *pf[:1]]
+    return list(dict.fromkeys([*forms, *_headword_forms(entries)]))
+
+
+def _aspect_pair(entries: Iterable[Entry]) -> str:
+    """Both aspects, imperfective first: находи́ть impf · найти́ pf."""
+    verb = _first_verb(entries)
+    if verb is None or verb.aspect is None:
+        return ""
+    if verb.aspect == "biaspectual":
+        return _labelled([verb.stressed], "impf/pf")
+    impf, pf = _aspect_forms(verb)
     parts = [_labelled(impf, "impf")] if impf else []
     if pf:
         parts.append(_labelled(pf, "pf"))
@@ -369,6 +407,6 @@ def render_fields(note: NoteData) -> dict[str, str]:
         "Answer": escape(short_answer(entries)),
         "Etymology": _etymology(note),
         "ExampleSource": "ai" if example else "",
-        "WordAudio": "",
-        "SentenceAudio": "",
+        "WordAudio": "".join(f"[sound:{name}]" for name in note.word_audio),
+        "SentenceAudio": f"[sound:{note.sentence_audio}]" if note.sentence_audio else "",
     }

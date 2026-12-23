@@ -98,7 +98,10 @@ def test_deck(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str])
     text = tmp_path / "t.txt"
     text.write_text("Мы стали делать замок. Кошка идёт.", encoding="utf-8")
     out = tmp_path / "out.apkg"
-    assert main(["deck", str(text), "-o", str(out), "--db", str(db_path), "--no-ai"]) == 0
+    assert (
+        main(["deck", str(text), "-o", str(out), "--db", str(db_path), "--no-ai", "--no-audio"])
+        == 0
+    )
     captured = capsys.readouterr()
     assert out.is_file()
     assert (
@@ -139,6 +142,7 @@ def _deck_args(tmp_path: Path, db_path: Path, text: str, *extra: str) -> list[st
         str(db_path),
         "--ai-cache",
         str(tmp_path / "ai.sqlite"),
+        "--no-audio",
         *extra,
     ]
 

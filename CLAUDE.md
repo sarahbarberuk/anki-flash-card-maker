@@ -24,6 +24,8 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
   tests never call the real API (D34).
 - Audio stress comes from Wiktionary's IPA (D36, D37), never from guessed spelling rules. Clips are
   cached, each run has a character cap (D39), and tests never call Azure.
+- Don't change the note type's ID, fields or template name: existing cards would lose their review
+  progress (D40). Check with `uv run --with anki pytest tests/test_reimport.py`.
 
 ## Secrets
 - Secrets (ANTHROPIC_API_KEY, AZURE_SPEECH_KEY, app password) live in `.env` only.

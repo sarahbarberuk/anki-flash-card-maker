@@ -1,4 +1,4 @@
-"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25, card design D27, D35).
+"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25, card design D27, D35, D40).
 
 This is the only module that touches genanki, which has no type hints.
 """
@@ -15,6 +15,7 @@ from anki_flashcard_maker.notes import FIELDS, NoteData, render_fields
 
 # Fixed so that re-importing a deck updates its cards instead of adding a second note type.
 # Changed whenever the field list changes, because Anki cannot map old notes onto new fields:
+# Template and CSS changes do not need a new ID (D40).
 # 1_734_598_201 → …202 (D27) → …203 (D35: ExampleSource, WordAudio, SentenceAudio).
 MODEL_ID = 1_734_598_203
 MODEL_NAME = "ankimaker Russian (v3)"
@@ -35,13 +36,16 @@ def _face(*, answer: bool) -> str:
     return (
         '<div class="panel">\n'
         '{{#PosBadge}}<div class="badges">{{PosBadge}}</div>{{/PosBadge}}\n'
-        '<div class="lemma">{{Lemma}}</div>\n'
+        '<div class="lemma">{{Lemma}}'
+        '{{#WordAudio}}<span class="audio">{{WordAudio}}</span>{{/WordAudio}}</div>\n'
         '{{#AspectPair}}<div class="aspects">{{AspectPair}}</div>{{/AspectPair}}\n'
         '{{#PresentForms}}<div class="present">{{PresentForms}}</div>{{/PresentForms}}\n'
         '<hr class="dash short">\n'
         f'<div class="answer-slot">{answer_html}</div>\n'
         '<hr class="dash">\n'
-        '{{#Example}}<div class="example">{{Example}}</div>{{/Example}}\n'
+        '{{#Example}}<div class="example">{{Example}}'
+        '{{#SentenceAudio}}<span class="audio">{{SentenceAudio}}</span>{{/SentenceAudio}}'
+        "</div>{{/Example}}\n"
         f"{translation}\n"
         "</div>"
     )
@@ -98,6 +102,11 @@ hr.dash.short { width: 50%; }
 .answer { font-size: 1.2em; }
 .example { font-size: 1.25em; }
 .translation { margin-top: 0.3em; color: #666; }
+.audio { margin-left: 0.3em; white-space: nowrap; }
+.replay-button { margin: 0 0.1em; text-decoration: none; }
+.replay-button svg { width: 26px; height: 26px; vertical-align: middle; }
+.replay-button svg circle { fill: #fff; stroke: #4a6ee0; }
+.replay-button svg path { fill: #4a6ee0; stroke: #4a6ee0; }
 details.etymology {
   max-width: 30em;
   margin: 0.2em auto;
@@ -129,6 +138,7 @@ footer { margin-top: 1em; font-size: 0.65em; color: #999; }
 .nightMode .aspects { color: #ccc; }
 .nightMode .translation, .nightMode .pron, .nightMode .asp { color: #aaa; }
 .nightMode hr.dash { border-top-color: #666; }
+.nightMode .replay-button svg circle { fill: #2c2f35; }
 """
 
 MODEL = genanki.Model(
@@ -156,8 +166,11 @@ def _tags(note: NoteData) -> list[str]:
     return tags
 
 
-def write_apkg(notes: Iterable[NoteData], path: Path, deck_name: str) -> int:
-    """Write the notes to `path` as one deck. Returns the number of notes written."""
+def write_apkg(
+    notes: Iterable[NoteData], path: Path, deck_name: str, media: Iterable[Path] = ()
+) -> int:
+    """Write the notes and their audio files (`media`) to `path` as one deck. Returns the
+    number of notes written."""
     deck = genanki.Deck(deck_id(deck_name), deck_name)
     for note in notes:
         fields = render_fields(note)
@@ -169,5 +182,5 @@ def write_apkg(notes: Iterable[NoteData], path: Path, deck_name: str) -> int:
                 guid=note_guid(note.lemma),
             )
         )
-    genanki.Package(deck).write_to_file(str(path))
+    genanki.Package(deck, media_files=[str(p) for p in media]).write_to_file(str(path))
     return len(deck.notes)

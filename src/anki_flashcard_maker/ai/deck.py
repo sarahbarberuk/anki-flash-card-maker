@@ -12,7 +12,12 @@ from dataclasses import dataclass, field
 from anki_flashcard_maker.ai.batch import CallBudget, plan_payloads, run_batched
 from anki_flashcard_maker.ai.cache import AICache, cache_key
 from anki_flashcard_maker.ai.client import AIBackend
-from anki_flashcard_maker.ai.examples import example_items, example_task, to_card_example
+from anki_flashcard_maker.ai.examples import (
+    example_item,
+    example_items,
+    example_task,
+    to_card_example,
+)
 from anki_flashcard_maker.ai.prompts import EXAMPLE_SYSTEM, RESOLVE_SYSTEM
 from anki_flashcard_maker.ai.resolve import RESOLVE_TASK, resolution_items
 from anki_flashcard_maker.lemmatize import Lemmatizer
@@ -92,8 +97,9 @@ def dry_run_text(
     max_calls: int,
     lemmatizer: Lemmatizer,
     flags: FilterFlags,
-) -> str:
-    """What a real run would send, without calling the API or writing anything."""
+) -> tuple[str, list[NoteData]]:
+    """What a real run would send, without calling the API or writing anything, and the
+    notes as far as they are known (with the example sentences already cached)."""
     keyed = resolution_items(lemmas, db)
     r_hits, r_payloads = plan_payloads(RESOLVE_TASK, model, [it for _, it in keyed], cache)
 
@@ -111,6 +117,11 @@ def dry_run_text(
     )
     task = example_task(lemmatizer)
     e_hits, e_payloads = plan_payloads(task, model, example_items(notes), cache)
+
+    for note in notes:
+        key_ = cache_key(task.name, task.prompt_version, model, example_item(note))
+        if (hit := cache.get(key_)) is not None:
+            note.example = to_card_example(hit)
 
     total = len(r_payloads) + len(e_payloads)
     lines = [
@@ -137,4 +148,4 @@ def dry_run_text(
         lines.append(f"\n=== {title}: system prompt ===\n{system}")
         for n, payload in enumerate(payloads, start=1):
             lines.append(f"\n--- {title}: call {n} of {len(payloads)} ---\n{payload}")
-    return "\n".join(lines)
+    return "\n".join(lines), notes

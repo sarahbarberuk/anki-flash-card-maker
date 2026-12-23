@@ -183,7 +183,7 @@ def test_dry_run_sends_nothing(lemmatizer: Lemmatizer, db: WiktionaryDB, tmp_pat
     lemmas = extract_lemmas("Нож из стали. Он находит замок.", lemmatizer)
     path = tmp_path / "missing.sqlite"
     with AICache(path, readonly=True) as cache:
-        text = dry_run_text(lemmas, db, cache, "fake-model", 10, lemmatizer, FilterFlags())
+        text, _ = dry_run_text(lemmas, db, cache, "fake-model", 10, lemmatizer, FilterFlags())
     assert not path.exists()
     assert "Model: fake-model" in text
     assert "Ambiguous occurrences: 3 (0 cached), 1 call(s)." in text  # стали, из, замок

@@ -15,11 +15,14 @@ from anki_flashcard_maker.ai.deck import AIReport, FilterFlags, dry_run_text, ma
 from anki_flashcard_maker.apkg import write_apkg
 from anki_flashcard_maker.audio.cache import DEFAULT_AUDIO_DIR, AudioCache
 from anki_flashcard_maker.audio.client import (
+    DEFAULT_VOICE,
     F0_REQUESTS_PER_MINUTE,
     AzureBackend,
     TTSBackend,
     TTSCredentialsError,
+    choose_voice,
 )
+from anki_flashcard_maker.audio.deck import attach_audio, audio_dry_run_text, plan_audio
 from anki_flashcard_maker.audio.sample import SAMPLE_TEXTS, SAMPLE_VOICES, Sample, plan_samples
 from anki_flashcard_maker.audio.synth import (
     DEFAULT_MAX_TTS_CHARS,
@@ -155,7 +158,53 @@ def _report_ai(report: AIReport, budget: CallBudget) -> None:
         )
 
 
-def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
+def _add_audio(
+    notes: list[NoteData], args: argparse.Namespace, voice: str, tts_backend: TTSBackend | None
+) -> tuple[list[Path], SynthOutcome, CharBudget]:
+    """Make or reuse the audio for `notes`; returns the files to pack into the deck."""
+    plan = plan_audio(notes, voice)
+    budget = CharBudget(args.max_tts_chars)
+    outcome = synthesize(
+        plan.clips,
+        tts_backend or AzureBackend(),
+        AudioCache(Path(args.audio_cache)),
+        budget,
+        progress=_audio_progress,
+    )
+    media, incomplete = attach_audio(notes, plan, outcome)
+    if plan.unverified_stress:
+        print(
+            "No usable Wiktionary IPA, so the voice chose the stress: "
+            + ", ".join(plan.unverified_stress),
+            file=sys.stderr,
+        )
+    if outcome.capped:
+        print(f"--max-tts-chars reached: {len(outcome.capped)} clip(s) not made", file=sys.stderr)
+    for clip, reason in outcome.failed.items():
+        if reason != outcome.stopped:
+            print(f"Audio failed ({reason}): {clip.body}", file=sys.stderr)
+    if incomplete:
+        print(
+            f"Audio missing on {len(incomplete)} note(s): {', '.join(incomplete)}\n"
+            f"{_BLANK_AUDIO_WARNING} Run again to fill the gaps; finished clips are cached.",
+            file=sys.stderr,
+        )
+    return media, outcome, budget
+
+
+_BLANK_AUDIO_WARNING = (
+    "Importing this deck removes existing sound from those notes if they are already in Anki."
+)
+
+
+def _cmd_deck(
+    args: argparse.Namespace, ai_backend: AIBackend | None, tts_backend: TTSBackend | None
+) -> int:
+    try:
+        voice = None if args.no_audio else choose_voice(args.voice)
+    except ValueError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
     text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
     lemmatizer = Lemmatizer()
     lemmas = extract_lemmas(
@@ -177,12 +226,11 @@ def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
                 )
             elif args.dry_run:
                 with AICache(Path(args.ai_cache), readonly=True) as cache:
-                    print(
-                        dry_run_text(
-                            lemmas, db, cache, backend.model, budget.max_calls, lemmatizer, flags
-                        )
+                    ai_text, notes = dry_run_text(
+                        lemmas, db, cache, backend.model, budget.max_calls, lemmatizer, flags
                     )
-                return 0
+                print(ai_text)
+                skipped = []
             else:
                 with AICache(Path(args.ai_cache)) as cache:
                     notes, skipped, report = make_notes_with_ai(
@@ -194,6 +242,22 @@ def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
     except AICredentialsError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
+    if args.dry_run:
+        if args.no_ai:
+            print("Dry run: nothing is sent and no deck is written.")
+        if voice is not None:
+            unwritten = 0 if args.no_ai else sum(n.example is None for n in notes)
+            print(
+                audio_dry_run_text(
+                    plan_audio(notes, voice),
+                    AudioCache(Path(args.audio_cache)),
+                    voice,
+                    args.max_tts_chars,
+                    F0_REQUESTS_PER_MINUTE,
+                    unwritten,
+                )
+            )
+        return 0
     if skipped:
         print(
             f"Skipped {len(skipped)} words with no Wiktionary entry: {', '.join(skipped)}",
@@ -202,7 +266,18 @@ def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
     if not notes:
         print("error: no notes to write", file=sys.stderr)
         return 1
-    count = write_apkg(notes, Path(args.out), args.deck_name)
+    media: list[Path] = []
+    audio: tuple[SynthOutcome, CharBudget] | None = None
+    if voice is None:
+        print(f"No audio (--no-audio). {_BLANK_AUDIO_WARNING}", file=sys.stderr)
+    else:
+        try:
+            media, outcome, chars = _add_audio(notes, args, voice, tts_backend)
+        except TTSCredentialsError as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 1
+        audio = outcome, chars
+    count = write_apkg(notes, Path(args.out), args.deck_name, media)
     ambiguous = sum(n.ambiguous for n in notes)
     resolved = sum(n.ai_resolved for n in notes)
     examples = sum(n.example is not None for n in notes)
@@ -212,6 +287,9 @@ def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
     )
     if report is not None:
         _report_ai(report, budget)
+    if audio is not None:
+        print(f"Voice: {voice}; {len(media)} audio file(s) in the deck")
+        _report_synth(*audio)
     return 0
 
 
@@ -340,7 +418,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dry-run",
         action="store_true",
-        help="show what would be sent to the API, then exit without calling it or writing",
+        help="show what would be sent to the AI and to Azure, then exit without sending or writing",
     )
     p.add_argument(
         "--max-api-calls",
@@ -352,6 +430,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--ai-cache", default=str(DEFAULT_CACHE_PATH), help="AI result cache (SQLite) path"
     )
+    p.add_argument("--no-audio", action="store_true", help="make cards without sound")
+    p.add_argument(
+        "--voice",
+        help=f"Azure voice (default: AZURE_SPEECH_VOICE from .env, else {DEFAULT_VOICE})",
+    )
+    _add_audio_limits(p)
     p.set_defaults(func=_cmd_deck)
 
     p = sub.add_parser(
@@ -394,7 +478,7 @@ def main(
     """Run the CLI. The backends replace the Anthropic API and Azure (tests pass fakes)."""
     args = build_parser().parse_args(argv)
     if args.command == "deck":
-        return _cmd_deck(args, ai_backend)
+        return _cmd_deck(args, ai_backend, tts_backend)
     if args.command == "audio-sample":
         return _cmd_audio_sample(args, tts_backend)
     code: int = args.func(args)
