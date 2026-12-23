@@ -86,3 +86,12 @@ CREATE TABLE example (
     translation TEXT NOT NULL,
     PRIMARY KEY (entry_id, ord)
 );
+
+-- D37: IPA as Wiktionary gives it ("[zɐˈmok]"), in listed order; only items without a
+-- tag or note (no dated, regional or proscribed pronunciations).
+CREATE TABLE pronunciation (
+    entry_id INTEGER NOT NULL REFERENCES entry (id),
+    ord      INTEGER NOT NULL,
+    ipa      TEXT NOT NULL,
+    PRIMARY KEY (entry_id, ord)
+);

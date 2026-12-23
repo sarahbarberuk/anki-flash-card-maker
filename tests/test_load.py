@@ -377,3 +377,9 @@ def test_failed_build_keeps_existing_db(tmp_path: Path) -> None:
         build_db(bad, out)
     assert out.read_bytes() == before
     assert not out.with_name("ru.sqlite.tmp").exists()
+
+
+def test_pronunciations_skip_regional_and_dated(entries: list[Entry]) -> None:
+    assert [e.ipa for e in find(entries, "замок")] == [("[ˈzamək]",), ("[zɐˈmok]",)]
+    assert find(entries, "делать")[0].ipa == ("[ˈdʲeɫətʲ]",)  # not the Belarus/Ukraine ones
+    assert find(entries, "найти")[0].ipa == ("[nɐjˈtʲi]", "[nɐjˈtʲːi]")

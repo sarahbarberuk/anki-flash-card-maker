@@ -444,3 +444,16 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   note in case sources are mixed again later.
 - **Alternatives:** Adding fields only when each phase needs them (one more note-type change).
   Leaving the source out (no record of where a sentence came from).
+
+## D37. Word pronunciation comes from Wiktionary's IPA
+- **Date:** 2026-12-23
+- **Decision:** The loader stores each entry's `sounds[].ipa` verbatim, in listed order, in a new
+  `pronunciation` table (`Entry.ipa`, shown by `ankimaker lookup`). An item with a tag or a note is
+  skipped, because those mark regional, dated, proscribed or casual pronunciations (знать also
+  lists a Belarusian one). A database without the table gives an error asking for `build-db`.
+  Full dump, 2026-12-23: 59,909 of 62,507 entries have at least one (62,040 in all).
+- **Why:** Speech needs the right stress (за́мок / замо́к), and stress is never guessed (data
+  rules). Wiktionary's IPA states it, and also covers words not said as spelled (сего́дня with
+  /v/, что with /ʂ/).
+- **Alternatives:** Spelling-to-IPA rules over the stressed form (our own guesswork for irregular
+  words). Storing the regional variants too (nothing uses them).

@@ -260,6 +260,13 @@ def _examples(senses: list[Json]) -> tuple[Example, ...]:
     return tuple(found.values())
 
 
+def _pronunciations(sounds: list[Json]) -> tuple[str, ...]:
+    """IPA from `sounds`, verbatim, in listed order (D37). An item with a tag or a note
+    (dated, regional, proscribed, casual speech) is skipped."""
+    found = (_text(s.get("ipa")) for s in sounds if not _tags(s) and _text(s.get("note")) is None)
+    return tuple(dict.fromkeys(ipa for ipa in found if ipa))
+
+
 def _cognates(templates: list[Json]) -> tuple[Cognate, ...]:
     """English, French and German `cog` templates, exactly as Wiktionary lists them.
 
@@ -391,6 +398,7 @@ def parse_entry(raw: Json) -> Entry | None:
         components=_components(templates),
         chain=_chain(templates),
         examples=_examples(senses),
+        ipa=_pronunciations(_dicts(raw.get("sounds"))),
     )
 
 
@@ -471,6 +479,10 @@ def _insert(con: sqlite3.Connection, first_id: int, batch: list[Entry]) -> None:
         con.executemany(
             "INSERT INTO example VALUES (?, ?, ?, ?)",
             [(entry_id, i, x.text, x.translation) for i, x in enumerate(entry.examples)],
+        )
+        con.executemany(
+            "INSERT INTO pronunciation VALUES (?, ?, ?)",
+            [(entry_id, i, ipa) for i, ipa in enumerate(entry.ipa)],
         )
 
 

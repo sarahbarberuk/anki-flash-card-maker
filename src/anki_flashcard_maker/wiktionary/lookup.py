@@ -24,6 +24,10 @@ from anki_flashcard_maker.wiktionary.models import (
 DEFAULT_DB_PATH = Path("data/ru_wiktionary.sqlite")
 
 
+class OutdatedDatabaseError(Exception):
+    """The database was built by an older version and lacks a table this one reads."""
+
+
 class WiktionaryDB:
     """Read-only handle on the Wiktionary database."""
 
@@ -31,6 +35,13 @@ class WiktionaryDB:
         if not path.is_file():
             raise FileNotFoundError(f"Wiktionary database not found: {path} (run build-db)")
         self._con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        if not self._con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pronunciation'"
+        ).fetchone():
+            self._con.close()
+            raise OutdatedDatabaseError(
+                f"{path} was built by an older version: run build-db again to add pronunciations"
+            )
 
     def close(self) -> None:
         self._con.close()
@@ -130,5 +141,9 @@ class WiktionaryDB:
                 for r in rows(
                     "SELECT text, translation FROM example WHERE entry_id = ? ORDER BY ord"
                 )
+            ),
+            ipa=tuple(
+                str(r[0])
+                for r in rows("SELECT ipa FROM pronunciation WHERE entry_id = ? ORDER BY ord")
             ),
         )

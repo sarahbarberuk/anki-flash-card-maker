@@ -17,7 +17,11 @@ from anki_flashcard_maker.notes import NoteData, build_notes, lang_name
 from anki_flashcard_maker.pipeline import LemmaEntry, extract_lemmas
 from anki_flashcard_maker.resolution import resolve_occurrences
 from anki_flashcard_maker.wiktionary.load import build_db
-from anki_flashcard_maker.wiktionary.lookup import DEFAULT_DB_PATH, WiktionaryDB
+from anki_flashcard_maker.wiktionary.lookup import (
+    DEFAULT_DB_PATH,
+    OutdatedDatabaseError,
+    WiktionaryDB,
+)
 from anki_flashcard_maker.wiktionary.models import Entry
 
 
@@ -39,6 +43,8 @@ def _format_entry(entry: Entry) -> str:
         title += f", {entry.aspect}"
     title += ")"
     lines = [title]
+    if entry.ipa:
+        lines.append(f"  IPA: {', '.join(entry.ipa)}")
     lines.extend(f"  - {gloss}" for gloss in entry.raw_glosses or entry.glosses)
     if entry.aspect_partners:
         partners = ", ".join(f"{p.partner} ({p.relation})" for p in entry.aspect_partners)
@@ -87,7 +93,7 @@ def _cmd_lookup(args: argparse.Namespace) -> int:
     try:
         with WiktionaryDB(Path(args.db)) as db:
             entries = db.lookup(args.word)
-    except FileNotFoundError as err:
+    except (FileNotFoundError, OutdatedDatabaseError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     if not entries:
@@ -165,7 +171,7 @@ def _cmd_deck(args: argparse.Namespace, ai_backend: AIBackend | None) -> int:
                     notes, skipped, report = make_notes_with_ai(
                         lemmas, db, backend, cache, budget, lemmatizer, flags
                     )
-    except FileNotFoundError as err:
+    except (FileNotFoundError, OutdatedDatabaseError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     except AICredentialsError as err:
