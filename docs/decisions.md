@@ -325,3 +325,17 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   стру́нке).
 - **Alternatives:** Requiring stress marks (fewer examples still). Allowing quotations (long and
   literary). A looser length limit (more cards with an example, but harder sentences).
+
+## D30. Claude Code may not read .env files
+- **Date:** 2026-12-23
+- **Decision:** `.claude/settings.json` (committed) denies the Read tool on `.env` and on the
+  common `.env.*` variants (`.local`, `.*.local`, `.development`, `.production`, `.staging`,
+  `.test`, `.backup`, `.bak`, `.old`, `.save`) at any depth. `.env.example` stays readable.
+  Code reads secrets from the environment at runtime and never has them pasted in.
+- **Why:** Secrets must never reach the assistant's context or logs. Claude Code deny rules
+  always beat allow rules, so `.env.*` cannot be denied with `.env.example` allowed back;
+  the variants are listed by name instead.
+- **Known cost:** A `.env.<other>` file not on the list is not blocked; add it to the list if
+  one is created. The rule covers Claude Code's file tools, not every shell command.
+- **Alternatives:** Deny all of `.env.*` (also hides `.env.example`, which holds no secrets).
+  Bracket patterns such as `.env.[!e]*` (tested; did not match reliably).

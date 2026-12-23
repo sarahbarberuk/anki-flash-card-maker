@@ -12,3 +12,6 @@ data/raw/
 
 # Scratch input text for trying the lemmas command
 text.txt
+
+# Per-user Claude Code settings
+.claude/settings.local.json
