@@ -243,7 +243,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
     "find", за́мок / замо́к → "castle / lock", знать → "know / nobility / it seems", отсрочить →
     "postpone". Before this change the whole first gloss was used, which gave answers such as
     "know: to be familiar with or accustomed to a person, place, or thing". The comma cut was
-    added the same day, at the learner's request, after synonym lists such as "postpone, to
+    added the same day, after synonym lists such as "postpone, to
     delay, to defer, to adjourn, to respite" still made answers long; it trades "nobility, noble
     people" for "nobility". The full glosses are still
     shown in the Etymology section, so cutting the answer loses nothing; it only removes words,
