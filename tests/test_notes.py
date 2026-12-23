@@ -13,6 +13,7 @@ from anki_flashcard_maker.notes import (
     headword,
     render_fields,
     short_answer,
+    shorten_gloss,
     word_count,
 )
 from anki_flashcard_maker.pipeline import extract_lemmas
@@ -57,7 +58,7 @@ def test_homographs_share_one_note(lemmatizer: Lemmatizer, db: WiktionaryDB) -> 
     assert fields["AspectPair"] == ""
     assert fields["PresentForms"] == ""
     # First meaning of each entry, joined.
-    assert fields["Answer"].startswith("castle / lock")
+    assert fields["Answer"] == "castle / lock"
     assert "castle" in fields["Etymology"]
     assert "keystone" in fields["Etymology"]
 
@@ -142,6 +143,27 @@ def test_short_answer() -> None:
     assert short_answer([e("castle"), e("lock")]) == "castle / lock"
     assert short_answer([e("to make, to do"), e("to make, to do")]) == "make, to do"
     assert short_answer([e("today")]) == "today"  # only a leading "to " is removed
+
+
+def test_short_answer_cuts_glosses() -> None:
+    def e(*glosses: str) -> Entry:
+        return Entry("w", "w", "noun", None, None, None, glosses)
+
+    assert short_answer([e("(figuratively) to think, to consider")]) == "think, to consider"
+    assert short_answer([e("(with verbs) onto, upon (of motion)")]) == "onto, upon"
+    assert short_answer([e("lock (fastener that opens with a key)")]) == "lock"
+    assert short_answer([e("to know: to be familiar with")]) == "know"
+    assert shorten_gloss("(only a qualifier)") == "(only a qualifier)"  # nothing left: keep
+    assert shorten_gloss(": odd") == ": odd"
+    assert shorten_gloss("five (5)") == "five"
+
+
+def test_short_answer_for_real_entries(lemmatizer: Lemmatizer, db: WiktionaryDB) -> None:
+    notes, _ = notes_for("Я знаю этот замок.", lemmatizer, db)
+    assert (
+        render_fields(notes["знать"])["Answer"] == "know / nobility, noble people / it seems, then"
+    )
+    assert render_fields(notes["замок"])["Answer"] == "castle / lock"
 
 
 def test_example_must_have_5_to_12_words() -> None:

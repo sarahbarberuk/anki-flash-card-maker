@@ -236,10 +236,15 @@ Newest entries go at the bottom. A decision that changes later is marked superse
     If no entry has parts, chain or cognates, "Etymology unknown" is shown after the meanings
     (meanings are always present). Below: the front again with the answer filled in, then the
     example's English translation, then the attribution line.
-  - **Answer:** the first gloss of each entry with a leading "to " removed, in entry order,
-    joined by " / ", identical strings once (находить → "find", за́мок / замо́к → "castle /
-    lock (…)"). Glosses are used as Wiktionary words them, so a long first gloss gives a long
-    answer (знать → "know: to be familiar with …").
+  - **Answer:** the first gloss of each entry, shortened, in entry order, joined by " / ",
+    identical strings once. Shortening (changed 2026-12-23, after the first test deck): remove a
+    leading bracketed qualifier ("(figuratively) "), cut at the first ":" or " (", trim; if
+    nothing is left, keep the original gloss; then remove a leading "to ". Examples: находить →
+    "find", за́мок / замо́к → "castle / lock", знать → "know / nobility, noble people / it seems,
+    then". Before this change the whole first gloss was used, which gave answers such as "know:
+    to be familiar with or accustomed to a person, place, or thing". The full glosses are still
+    shown in the Etymology section, so cutting the answer loses nothing; it only removes words,
+    never adds any.
   - **Fields:** `Lemma, PosBadge, AspectPair, PresentForms, Example, ExampleTranslation, Answer,
     Etymology`, each pre-rendered, escaped HTML. Data that needs further lookups (impf partner's
     forms, part glosses) is resolved in `build_notes`, so `render_fields` stays pure.
@@ -254,7 +259,10 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Why:** The learner asked for this layout, modelled on a card they already use. Showing the
   conjugation and an example on the front gives context without giving the meaning away; the
   meanings and word parts sit behind the collapsed section so they don't crowd the answer.
-- **Alternatives:** Keeping D25's field-per-section back (the learner's design replaces it). A
+- **Alternatives (answer):** The whole first gloss (too long, e.g. знать). Cutting at the first
+  comma as well (would lose "nobility, noble people"). A hand-written list of short answers
+  (not Wiktionary data).
+- **Alternatives (layout):** Keeping D25's field-per-section back (the learner's design replaces it). A
   `{{FrontSide}}` back (the answer sits between the front's dashed lines, so the back re-renders
   the face instead). Raw data fields with formatting in the template (Anki templates cannot loop
   over lists or look up other words). Keeping the old model ID (Anki would refuse or mangle the

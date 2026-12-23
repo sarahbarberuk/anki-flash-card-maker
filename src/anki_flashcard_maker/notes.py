@@ -7,6 +7,7 @@ Everything shown comes from Wiktionary; nothing is generated.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from html import escape
@@ -248,9 +249,21 @@ def choose_example(entries: Iterable[Entry]) -> Example | None:
     )
 
 
+_LEADING_QUALIFIER = re.compile(r"^\([^)]*\)\s*")
+_ANSWER_CUT = re.compile(r":| \(")
+
+
+def shorten_gloss(gloss: str) -> str:
+    """A gloss cut down for the answer (D27): a leading bracketed qualifier removed, then
+    everything from the first ":" or " (" dropped, then trimmed. If nothing is left, the
+    original gloss is kept. A leading "to " is removed either way."""
+    short = _ANSWER_CUT.split(_LEADING_QUALIFIER.sub("", gloss), maxsplit=1)[0].strip()
+    return (short or gloss).removeprefix("to ")
+
+
 def short_answer(entries: Iterable[Entry]) -> str:
-    """First gloss of each entry without a leading "to ", joined by " / " (castle / lock)."""
-    firsts = (e.glosses[0].removeprefix("to ") for e in entries if e.glosses)
+    """First gloss of each entry, shortened, joined by " / " (castle / lock)."""
+    firsts = (shorten_gloss(e.glosses[0]) for e in entries if e.glosses)
     return " / ".join(dict.fromkeys(firsts))
 
 
