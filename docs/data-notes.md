@@ -139,8 +139,8 @@ and left alone for now.
    all its lemma options are stopwords (D6), so a rare extra reading keeps it in: для
    (also длить, a gerund, score 0.00), может (also a conjunction reading, 0.05), уже (also уж
    and узкий) and вероятно (adverb, adjective, conjunction). They show up as ambiguous
-   candidates. They could be re-filtered after phase 2's LLM resolves the ambiguity (D4), when
-   the intended lemma is known and can be checked against the stopword list.
+   candidates. The `deck` command re-checks the stopword list after choosing the top-scored
+   reading (D24), so they get no card. The `lemmas` command still lists them.
 3. **Fixed phrases are split.** Each word is handled alone, so вряд ли and несмотря на are not
    found as phrases. вряд and несмотря come out as separate candidates (ли and на are dropped
    as stopwords), and neither word is meaningful alone.

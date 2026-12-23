@@ -1,0 +1,164 @@
+"""Write notes to an Anki .apkg with genanki (docs/decisions.md D25, card design D27).
+
+This is the only module that touches genanki, which has no type hints.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Iterable
+from pathlib import Path
+
+import genanki
+
+from anki_flashcard_maker.notes import FIELDS, NoteData, render_fields
+
+# Fixed so that re-importing a deck updates its cards instead of adding a second note type.
+# Changed from 1_734_598_201 when D27 changed the fields: Anki cannot map old notes onto them.
+MODEL_ID = 1_734_598_202
+MODEL_NAME = "ankimaker Russian (v2)"
+AMBIGUOUS_TAG = "ambiguous"
+
+
+def _face(*, answer: bool) -> str:
+    """The card body (D27). The back repeats it with the answer and translation filled in;
+    the front keeps an empty answer slot so the layout does not jump."""
+    answer_html = '<div class="answer">{{Answer}}</div>' if answer else ""
+    translation = (
+        '{{#ExampleTranslation}}<div class="translation">{{ExampleTranslation}}</div>'
+        "{{/ExampleTranslation}}"
+        if answer
+        else ""
+    )
+    return (
+        '<div class="panel">\n'
+        '{{#PosBadge}}<div class="badges">{{PosBadge}}</div>{{/PosBadge}}\n'
+        '<div class="lemma">{{Lemma}}</div>\n'
+        '{{#AspectPair}}<div class="aspects">{{AspectPair}}</div>{{/AspectPair}}\n'
+        '{{#PresentForms}}<div class="present">{{PresentForms}}</div>{{/PresentForms}}\n'
+        '<hr class="dash short">\n'
+        f'<div class="answer-slot">{answer_html}</div>\n'
+        '<hr class="dash">\n'
+        '{{#Example}}<div class="example">{{Example}}</div>{{/Example}}\n'
+        f"{translation}\n"
+        "</div>"
+    )
+
+
+FRONT = _face(answer=False)
+
+BACK = (
+    '<details class="etymology"><summary>Etymology</summary>'
+    '<div class="ety-body">{{Etymology}}</div></details>\n'
+    + _face(answer=True)
+    + "\n<footer>Wiktionary, CC BY-SA 4.0</footer>"
+)
+
+CSS = """\
+.card {
+  font-family: "Noto Sans", "Roboto", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-size: 18px;
+  line-height: 1.4;
+  color: #222;
+  background: #eef0f3;
+  margin: 0;
+  padding: 0.8em;
+  text-align: center;
+}
+.panel {
+  max-width: 30em;
+  margin: 0.6em auto;
+  padding: 1.4em 1em 1.6em;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+.badges { margin-bottom: 0.8em; }
+.pos {
+  display: inline-block;
+  margin: 0 0.15em;
+  padding: 0.05em 0.45em;
+  border-radius: 4px;
+  font-size: 0.8em;
+  background: #dde0e5;
+  color: #555;
+}
+.lemma { font-size: 2.3em; line-height: 1.2; margin: 0.15em 0 0.3em; }
+.aspects { font-size: 0.95em; color: #444; margin-bottom: 0.5em; }
+.asp { font-size: 0.7em; color: #888; letter-spacing: 0.04em; }
+.sep { color: #aaa; margin: 0 0.3em; }
+.present { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.3em 1.2em; }
+.pres { white-space: nowrap; }
+.pron { color: #888; }
+hr.dash { border: none; border-top: 1px dashed #bbb; margin: 1.1em auto; }
+hr.dash.short { width: 50%; }
+.answer-slot { min-height: 2.2em; display: flex; align-items: center; justify-content: center; }
+.answer { font-size: 1.2em; }
+.example { font-size: 1.25em; }
+.translation { margin-top: 0.3em; color: #666; }
+details.etymology {
+  max-width: 30em;
+  margin: 0.2em auto;
+  border: 2px solid #4a6ee0;
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+}
+details.etymology summary {
+  padding: 0.25em;
+  text-align: center;
+  cursor: pointer;
+}
+details.etymology[open] summary { background: #4a6ee0; color: #fff; }
+.ety-body { padding: 0.4em 1em 0.8em; font-size: 0.95em; }
+.ety-entry + .ety-entry { margin-top: 0.8em; }
+.ety-head, .part-head { font-weight: 700; }
+.ety-pos { font-weight: 400; font-size: 0.75em; color: #888; }
+.ety-body ul { margin: 0.1em 0 0.4em; padding-left: 1.4em; list-style: circle; }
+.parts { margin-left: 1.6em; }
+.part { margin-top: 0.4em; }
+.chain, .cognates, .unknown { margin-top: 0.4em; }
+.arrow { color: #888; }
+.unknown { color: #888; font-style: italic; }
+footer { margin-top: 1em; font-size: 0.65em; color: #999; }
+.nightMode .card, .card.nightMode { color: #e6e6e6; background: #1e1f22; }
+.nightMode .panel, .nightMode details.etymology { background: #2c2f35; box-shadow: none; }
+.nightMode .pos { background: #4a4e57; color: #ddd; }
+.nightMode .aspects { color: #ccc; }
+.nightMode .translation, .nightMode .pron, .nightMode .asp { color: #aaa; }
+.nightMode hr.dash { border-top-color: #666; }
+"""
+
+MODEL = genanki.Model(
+    MODEL_ID,
+    MODEL_NAME,
+    fields=[{"name": name} for name in FIELDS],
+    templates=[{"name": "Russian → English", "qfmt": FRONT, "afmt": BACK}],
+    css=CSS,
+)
+
+
+def deck_id(deck_name: str) -> int:
+    """A stable deck ID derived from the deck's name."""
+    return int.from_bytes(hashlib.sha256(deck_name.encode()).digest()[:4]) | (1 << 31)
+
+
+def note_guid(lemma: str) -> str:
+    return str(genanki.guid_for("ankimaker", lemma))
+
+
+def write_apkg(notes: Iterable[NoteData], path: Path, deck_name: str) -> int:
+    """Write the notes to `path` as one deck. Returns the number of notes written."""
+    deck = genanki.Deck(deck_id(deck_name), deck_name)
+    for note in notes:
+        fields = render_fields(note)
+        deck.add_note(
+            genanki.Note(
+                model=MODEL,
+                fields=[fields[name] for name in FIELDS],
+                tags=[AMBIGUOUS_TAG] if note.ambiguous else [],
+                guid=note_guid(note.lemma),
+            )
+        )
+    genanki.Package(deck).write_to_file(str(path))
+    return len(deck.notes)

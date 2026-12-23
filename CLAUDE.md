@@ -14,6 +14,9 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 - One note per base form (lemma). Homographs that share a lemma (e.g. за́мок / замо́к)
   go on the same note as separate senses, not on separate notes.
 - Stress marks come from Wiktionary, never guessed.
+- Until phase 3, an ambiguous word takes pymorphy3's top-scored reading and its note is
+  tagged `ambiguous` (docs/decisions.md D24). Words with no Wiktionary entry get no card;
+  they are listed instead.
 
 ## Secrets
 - Secrets (ANTHROPIC_API_KEY, TTS service credentials, app password) live in `.env` only.
@@ -25,10 +28,10 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
   commit as the change it describes. Don't rewrite old entries; mark them superseded.
 
 ## Roadmap
-1. Python CLI: tokenize, lemmatize (pymorphy3), filter stopwords, dedupe; kaikki → SQLite.  ← current
-2. Example sentences via Anthropic API (Haiku model).
-3. Audio via a TTS service (provider to be decided).
-4. .apkg output via genanki.
+1. Python CLI: tokenize, lemmatize (pymorphy3), filter stopwords, dedupe; kaikki → SQLite. (done)
+2. .apkg export via genanki, Wiktionary data only (no AI, no audio): `ankimaker deck`.  ← current
+3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences.
+4. Audio via a TTS service (provider to be decided), as an extension.
 5. Next.js + FastAPI on Vercel Hobby: password login, daily card limit.
 
 ## Data

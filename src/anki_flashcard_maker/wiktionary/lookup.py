@@ -12,9 +12,12 @@ from anki_flashcard_maker.wiktionary.models import (
     Ancestor,
     Aspect,
     AspectPartner,
+    ChainLink,
     Cognate,
     Entry,
+    Example,
     PieForm,
+    PresentForms,
     Relation,
 )
 
@@ -70,6 +73,8 @@ class WiktionaryDB:
         def rows(sql: str) -> list[tuple[object, ...]]:
             return self._con.execute(sql, (entry_id,)).fetchall()
 
+        senses = rows("SELECT gloss, raw_gloss FROM sense WHERE entry_id = ? ORDER BY ord")
+        present = rows("SELECT first_sg, second_sg, third_pl FROM present_forms WHERE entry_id = ?")
         return Entry(
             word=word,
             stressed=stressed,
@@ -77,9 +82,7 @@ class WiktionaryDB:
             etymology_number=etymology_number,
             etymology_text=etymology_text,
             aspect=cast(Aspect | None, aspect),
-            glosses=tuple(
-                str(r[0]) for r in rows("SELECT gloss FROM sense WHERE entry_id = ? ORDER BY ord")
-            ),
+            glosses=tuple(str(r[0]) for r in senses),
             aspect_partners=tuple(
                 AspectPartner(str(r[0]), cast(Relation, r[1]))
                 for r in rows(
@@ -105,5 +108,27 @@ class WiktionaryDB:
             ),
             ancestor=(
                 Ancestor(ancestor_lang, ancestor_term) if ancestor_lang and ancestor_term else None
+            ),
+            raw_glosses=tuple(str(r[1]) for r in senses),
+            present_forms=(
+                PresentForms(*(cast(str | None, v) for v in present[0])) if present else None
+            ),
+            components=tuple(
+                str(r[0])
+                for r in rows(
+                    "SELECT part FROM etymology_component WHERE entry_id = ? ORDER BY ord"
+                )
+            ),
+            chain=tuple(
+                ChainLink(str(r[0]), str(r[1]))
+                for r in rows(
+                    "SELECT lang, term FROM etymology_chain WHERE entry_id = ? ORDER BY ord"
+                )
+            ),
+            examples=tuple(
+                Example(str(r[0]), str(r[1]))
+                for r in rows(
+                    "SELECT text, translation FROM example WHERE entry_id = ? ORDER BY ord"
+                )
             ),
         )

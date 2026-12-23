@@ -12,7 +12,16 @@ from anki_flashcard_maker.wiktionary.load import (
     parse_entry,
     strip_etymology_tree,
 )
-from anki_flashcard_maker.wiktionary.models import Ancestor, AspectPartner, Cognate, Entry, PieForm
+from anki_flashcard_maker.wiktionary.models import (
+    Ancestor,
+    AspectPartner,
+    ChainLink,
+    Cognate,
+    Entry,
+    Example,
+    PieForm,
+    PresentForms,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "kaikki_sample.jsonl"
 
@@ -27,11 +36,11 @@ def find(entries: list[Entry], word: str, pos: str | None = None) -> list[Entry]
 
 
 def test_form_of_only_entries_are_skipped(entries: list[Entry]) -> None:
-    assert len(entries) == 15  # 19 fixture lines minus стали x2, замок verb, пять verb
+    assert len(entries) == 19  # 23 fixture lines minus стали x2, замок verb, пять verb
     assert find(entries, "стали") == []
     assert find(entries, "замок", "verb") == []
     assert all(e.glosses for e in entries)
-    assert all(len(e.glosses) <= 5 for e in entries)
+    assert all(len(e.raw_glosses) == len(e.glosses) for e in entries)
 
 
 def test_delat_has_perfective_partner(entries: list[Entry]) -> None:
@@ -229,20 +238,114 @@ def test_parse_entry_rejects_other_languages_and_form_of() -> None:
     assert parse_entry(raw_entry(senses=only_form_of)) is None
 
 
-def test_parse_entry_caps_glosses_at_five_and_skips_form_of_senses() -> None:
-    senses = [{"glosses": [f"g{i}"]} for i in range(8)]
+def test_parse_entry_keeps_every_gloss_and_skips_form_of_senses() -> None:
+    senses: list[dict[str, Any]] = [{"glosses": [f"g{i}"]} for i in range(8)]
     senses.insert(1, {"glosses": ["form"], "tags": ["form-of"]})
     entry = parse_entry(raw_entry(senses=senses))
     assert entry is not None
-    assert entry.glosses == ("g0", "g1", "g2", "g3", "g4")
+    assert entry.glosses == tuple(f"g{i}" for i in range(8))
+    assert entry.raw_glosses == entry.glosses
+
+
+def test_raw_glosses_keep_qualifiers(entries: list[Entry]) -> None:
+    (verb,) = find(entries, "находить")
+    assert verb.glosses[1] == "to think, to consider"
+    assert verb.raw_glosses[1] == "(figuratively) to think, to consider"
+    (prefix,) = find(entries, "на-")
+    assert prefix.raw_glosses[0] == "(with verbs) onto, upon"
+
+
+def test_raw_gloss_trailing_colon_is_trimmed() -> None:
+    senses = [{"glosses": ["world"], "raw_glosses": ["(poetic) world:"]}]
+    entry = parse_entry(raw_entry(senses=senses))
+    assert entry is not None
+    assert entry.raw_glosses == ("(poetic) world",)
+
+
+def test_present_forms_of_imperfective_verb(entries: list[Entry]) -> None:
+    (verb,) = find(entries, "находить")
+    assert verb.present_forms == PresentForms("нахожу́", "нахо́дишь", "нахо́дят")
+    (pf,) = find(entries, "найти")
+    assert pf.present_forms is None  # perfective forms are tagged future
+    assert find(entries, "замок", "noun")[0].present_forms is None
+
+
+def test_components_from_affix_templates(entries: list[Entry]) -> None:
+    assert find(entries, "находить")[0].components == ("на-", "ходи́ть")
+    assert find(entries, "найти")[0].components == ("на-", "-йти́")  # {{surf}}
+    assert find(entries, "знать", "verb")[0].components == ()
+
+
+def test_components_from_old_style_templates_and_other_languages() -> None:
+    def parts(*templates: dict[str, Any]) -> tuple[str, ...]:
+        entry = parse_entry(
+            raw_entry(etymology_text="From parts.", etymology_templates=list(templates))
+        )
+        assert entry is not None
+        return entry.components
+
+    assert parts({"name": "prefix", "args": {"1": "ru", "2": "на", "3": "ходить"}}) == (
+        "на-",
+        "ходить",
+    )
+    assert parts({"name": "suffix", "args": {"1": "ru", "2": "добрый", "3": "ость"}}) == (
+        "добрый",
+        "-ость",
+    )
+    assert parts({"name": "af", "args": {"1": "ru", "2": "на-<t:on>", "3": "ходить"}}) == (
+        "на-",
+        "ходить",
+    )
+    # знак's {{af}} is Proto-Slavic, not Russian.
+    assert parts({"name": "af", "args": {"1": "sla-pro", "2": "*znati", "3": "*-kъ"}}) == ()
+
+
+def test_chain_in_order_first_per_language(entries: list[Entry]) -> None:
+    verb = find(entries, "знать", "verb")[0]
+    assert verb.chain == (
+        ChainLink("orv", "знати"),
+        ChainLink("sla-pro", "*znati"),
+        ChainLink("ine-bsl-pro", "*źnōˀtei"),
+        ChainLink("ine-pro", "*ǵnéh₃t"),
+    )
+    (idti,) = find(entries, "идти")
+    assert idti.chain == (ChainLink("orv", "ити"), ChainLink("sla-pro", "*jьti"))  # no *šьdlъ
+
+
+def test_examples_need_type_example_and_translation(entries: list[Entry]) -> None:
+    (verb,) = find(entries, "находить")
+    assert verb.examples == (
+        Example("Временами на меня находит вдохновение", "Sometimes I find inspiration."),
+    )
+    senses = [
+        {
+            "glosses": ["g"],
+            "examples": [
+                {"text": "no translation here", "type": "example"},
+                {"text": "a quotation", "type": "quotation", "translation": "q"},
+                {"text": "keep me", "type": "example", "english": "kept"},
+            ],
+        }
+    ]
+    entry = parse_entry(raw_entry(senses=senses))
+    assert entry is not None
+    assert entry.examples == (Example("keep me", "kept"),)
 
 
 def test_build_db_writes_all_tables(tmp_path: Path) -> None:
     out = tmp_path / "ru.sqlite"
-    assert build_db(FIXTURE, out) == 15
+    assert build_db(FIXTURE, out) == 19
     assert not out.with_name("ru.sqlite.tmp").exists()
     with sqlite3.connect(out) as con:
-        assert con.execute("SELECT COUNT(*) FROM entry").fetchone() == (15,)
+        assert con.execute("SELECT COUNT(*) FROM entry").fetchone() == (19,)
+        assert con.execute(
+            "SELECT p.first_sg, p.second_sg, p.third_pl FROM present_forms p "
+            "JOIN entry e ON e.id = p.entry_id WHERE e.word = 'находить'"
+        ).fetchall() == [("нахожу́", "нахо́дишь", "нахо́дят")]
+        assert con.execute(
+            "SELECT part FROM etymology_component c JOIN entry e ON e.id = c.entry_id "
+            "WHERE e.word = 'находить' ORDER BY ord"
+        ).fetchall() == [("на-",), ("ходи́ть",)]
         assert con.execute(
             "SELECT COUNT(*) FROM entry e WHERE NOT EXISTS "
             "(SELECT 1 FROM sense s WHERE s.entry_id = e.id)"

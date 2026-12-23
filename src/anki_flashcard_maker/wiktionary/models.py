@@ -44,6 +44,31 @@ class Ancestor:
 
 
 @dataclass(frozen=True, slots=True)
+class ChainLink:
+    """One step of the inherited/derived chain from an inh/der/bor template (D28)."""
+
+    lang: str  # Wiktionary language code
+    term: str
+
+
+@dataclass(frozen=True, slots=True)
+class Example:
+    """A Wiktionary usage example (`type` "example") with its English translation (D28)."""
+
+    text: str
+    translation: str
+
+
+@dataclass(frozen=True, slots=True)
+class PresentForms:
+    """я / ты / они present-tense forms of a verb, stressed as Wiktionary gives them (D28)."""
+
+    first_sg: str | None
+    second_sg: str | None
+    third_pl: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Entry:
     """One Wiktionary entry: a word + part of speech + etymology."""
 
@@ -58,3 +83,10 @@ class Entry:
     cognates: tuple[Cognate, ...] = ()
     pie_forms: tuple[PieForm, ...] = ()
     ancestor: Ancestor | None = None
+    # Each sense's gloss with Wiktionary's qualifier, e.g. "(figuratively) to think";
+    # same length and order as `glosses`.
+    raw_glosses: tuple[str, ...] = ()
+    present_forms: PresentForms | None = None
+    components: tuple[str, ...] = ()  # affix/compound parts, e.g. ("на-", "ходи́ть")
+    chain: tuple[ChainLink, ...] = ()
+    examples: tuple[Example, ...] = ()
