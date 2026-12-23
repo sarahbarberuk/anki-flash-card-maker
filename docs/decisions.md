@@ -481,6 +481,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   The Azure Speech SDK (a large native dependency for one HTTP call).
 
 ## D39. Audio cost controls: a file cache, a character cap and pacing
+- **Status:** The wait after HTTP 429 is changed by D47 (at most 120 seconds).
 - **Date:** 2026-12-23
 - **Decision:** Each clip is stored in `data/audio/` (gitignored, `--audio-cache` to move it) under a name
   that is a hash of the voice, output format and SSML content, so nothing is generated twice and a
@@ -589,3 +590,41 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   AnkiMobile's web view: phones are still unverified (D42).
 - **Alternatives:** Making both packages normal dev dependencies (large downloads for everyone). A list of tests
   that may not be skipped (a new one could be forgotten).
+
+## D44. No deck is written when the voice is rejected or there is no audio at all
+- **Date:** 2026-12-23
+- **Decision:** `deck` exits 1, writes nothing and leaves an existing file alone if Azure does not have the voice, or
+  if not one clip is available (every request failed, or the character cap allowed none). Azure answers a bad
+  voice and a bad phoneme alike with HTTP 400, so after the first 400 the client reads Azure's list of voices, once per
+  run, and stops sending clips in a voice that is not on it. If only some clips fail, the deck is still written (D38);
+  clips already cached count as available. `audio-sample` still writes the samples of its other voices.
+- **Why:** A mistyped voice gave a silent deck and exit code 0, and importing it would remove the sound from
+  cards already in Anki.
+- **UNVERIFIED:** that Azure answers 400 for an unknown voice, and the list's content for a real key. If either differs,
+  the "not one clip" rule still stops a new voice, since none of its clips are cached.
+- **Alternatives:** Checking the list before every run (a request even when nothing is wrong). A fixed list of voices
+  in the code (goes out of date). Writing no deck if any clip fails (one odd word would block a whole deck).
+
+## D45. A reply cut short is a network error
+- **Date:** 2026-12-23
+- **Decision:** `http.client.HTTPException` (such as `IncompleteRead`) is handled like `OSError`: the run stops sending,
+  keeps the clips already made and says Azure could not be reached.
+- **Why:** It is not an `OSError`, so it ended the command with a traceback and no deck.
+- **Alternatives:** Retrying at once (other network errors do not, and a second run continues from the cache).
+
+## D46. Only MP3 audio is cached or reused
+- **Date:** 2026-12-23
+- **Decision:** A reply is stored only if it is MP3 from start to end: at least two layer III frames, each starting where
+  the last one stops, with only an ID3 tag allowed around them. Cached files get the same check when read; one that
+  fails counts as missing, so it is requested again and replaced. All 200 clips made so far pass.
+- **Why:** Any non-empty reply (a login page, say) was cached for good and packed into decks.
+- **Alternatives:** Checking only the first bytes or the Content-Type (misses a file cut short). Decoding with ffmpeg
+  (a large dependency).
+
+## D47. Waits for the rate limit are capped at two minutes and announced
+- **Date:** 2026-12-23
+- **Decision:** After HTTP 429 the wait is what Retry-After asks, at most 120 seconds, or 60 if it is not given. The
+  command prints the wait before it starts. Two retries, as in D39, whose "waiting as long as Azure asks" this replaces.
+- **Why:** F0's limit is per 60 seconds, so a longer wait does not mean pacing; a value of a day would have hung the
+  command silently. After the retries it stops, and running again later continues from the cache.
+- **Alternatives:** Stopping at once when asked to wait longer (gives up on a brief overload).

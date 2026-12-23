@@ -158,6 +158,24 @@ def _report_ai(report: AIReport, budget: CallBudget) -> None:
         )
 
 
+class NoAudioError(Exception):
+    """The voice was rejected or no clip could be made, so there should be no deck (D44)."""
+
+
+def _check_audio(outcome: SynthOutcome, voice: str) -> None:
+    if voice in outcome.rejected_voices:
+        reason = next(r for c, r in outcome.failed.items() if c.voice == voice)
+        raise NoAudioError(f"{reason}: check --voice or AZURE_SPEECH_VOICE. No deck was written.")
+    if not outcome.files and (outcome.failed or outcome.capped):
+        reasons = list(dict.fromkeys(outcome.failed.values()))
+        if outcome.capped:
+            reasons.append("--max-tts-chars reached")
+        raise NoAudioError(
+            f"no audio could be made ({'; '.join(reasons)}). No deck was written; "
+            "--no-audio makes cards without sound."
+        )
+
+
 def _add_audio(
     notes: list[NoteData], args: argparse.Namespace, voice: str, tts_backend: TTSBackend | None
 ) -> tuple[list[Path], SynthOutcome, CharBudget]:
@@ -170,7 +188,9 @@ def _add_audio(
         AudioCache(Path(args.audio_cache)),
         budget,
         progress=_audio_progress,
+        on_wait=_audio_wait,
     )
+    _check_audio(outcome, voice)
     media, incomplete = attach_audio(notes, plan, outcome)
     if plan.unverified_stress:
         print(
@@ -273,7 +293,7 @@ def _cmd_deck(
     else:
         try:
             media, outcome, chars = _add_audio(notes, args, voice, tts_backend)
-        except TTSCredentialsError as err:
+        except (TTSCredentialsError, NoAudioError) as err:
             print(f"error: {err}", file=sys.stderr)
             return 1
         audio = outcome, chars
@@ -291,6 +311,14 @@ def _cmd_deck(
         print(f"Voice: {voice}; {len(media)} audio file(s) in the deck")
         _report_synth(*audio)
     return 0
+
+
+def _audio_wait(seconds: float, asked: float | None) -> None:
+    note = f" (it asked for {asked:.0f})" if asked is not None and asked > seconds else ""
+    print(
+        f"Azure's rate limit was reached: waiting {seconds:.0f} seconds before trying again{note}",
+        file=sys.stderr,
+    )
 
 
 def _audio_progress(done: int, total: int) -> None:
@@ -360,7 +388,12 @@ def _cmd_audio_sample(args: argparse.Namespace, tts_backend: TTSBackend | None) 
     budget = CharBudget(args.max_tts_chars)
     try:
         outcome = synthesize(
-            clips, tts_backend or AzureBackend(), cache, budget, progress=_audio_progress
+            clips,
+            tts_backend or AzureBackend(),
+            cache,
+            budget,
+            progress=_audio_progress,
+            on_wait=_audio_wait,
         )
     except TTSCredentialsError as err:
         print(f"error: {err}", file=sys.stderr)

@@ -7,6 +7,8 @@ with a fake (`TTSBackend`).
 
 from __future__ import annotations
 
+import http.client
+import json
 import os
 import re
 import urllib.error
@@ -20,6 +22,9 @@ DEFAULT_VOICE = "ru-RU-SvetlanaNeural"
 OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
 F0_REQUESTS_PER_MINUTE = 20
 TIMEOUT_SECONDS = 60
+
+# URLError, timeouts and dropped connections are OSErrors; a reply cut short is an HTTPException.
+NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 CREDENTIALS_HINT = (
     "set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env or the environment "
@@ -42,6 +47,10 @@ class TTSRateLimited(Exception):
     def __init__(self, retry_after: float | None = None) -> None:
         super().__init__("rate limited (HTTP 429)")
         self.retry_after = retry_after
+
+
+class TTSVoiceRejected(Exception):
+    """Azure has no such voice, so no clip in it can be made (D44)."""
 
 
 class TTSRequestFailed(Exception):
@@ -100,6 +109,7 @@ class AzureBackend:
 
     def __init__(self) -> None:
         self._credentials: tuple[str, str] | None = None
+        self._voices: frozenset[str] | None = None  # read once, after the first HTTP 400
 
     def _get_credentials(self) -> tuple[str, str]:
         if self._credentials is None:
@@ -117,6 +127,21 @@ class AzureBackend:
                 raise TTSCredentialsError("AZURE_SPEECH_KEY contains spaces or odd characters")
             self._credentials = (key, region)
         return self._credentials
+
+    def _is_unknown_voice(self, voice: str) -> bool:
+        """Whether Azure's list of voices lacks this one. False if the list can't be read."""
+        if self._voices is None:
+            key, region = self._get_credentials()
+            request = urllib.request.Request(
+                f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
+                headers={"Ocp-Apim-Subscription-Key": key, "User-Agent": "ankimaker"},
+            )
+            try:
+                listed = json.loads(_open(request))
+                self._voices = frozenset(str(v["ShortName"]) for v in listed)
+            except (*NETWORK_ERRORS, ValueError, TypeError, KeyError):
+                self._voices = frozenset()
+        return bool(self._voices) and voice not in self._voices
 
     def synthesize(self, ssml: str) -> bytes:
         key, region = self._get_credentials()
@@ -144,8 +169,13 @@ class AzureBackend:
                 ) from None
             if err.code == 429:
                 raise TTSRateLimited(_retry_after(err.headers)) from None
+            voice = re.search(r'<voice name="([^"]*)"', ssml)
+            if err.code == 400 and voice and self._is_unknown_voice(voice[1]):
+                raise TTSVoiceRejected(
+                    f"Azure has no voice named {voice[1]} in region {region}"
+                ) from None
             raise TTSRequestFailed(f"HTTP {err.code}") from None
-        except OSError:  # URLError, timeouts, dropped connections
+        except NETWORK_ERRORS:
             raise TTSRefused(
                 "could not reach Azure: check the network and AZURE_SPEECH_REGION"
             ) from None

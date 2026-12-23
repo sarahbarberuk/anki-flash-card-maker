@@ -1,5 +1,6 @@
 """Local MP3 cache: one file per distinct clip, named by a hash of what was asked for (D39).
 
+A file that is not MP3 audio counts as missing, so it is made again and replaced (D46).
 The same name is used inside the .apkg, so importing a deck again never duplicates media.
 """
 
@@ -10,6 +11,7 @@ import json
 from pathlib import Path
 
 from anki_flashcard_maker.audio.client import OUTPUT_FORMAT
+from anki_flashcard_maker.audio.mp3 import is_mp3
 from anki_flashcard_maker.audio.ssml import Clip
 
 DEFAULT_AUDIO_DIR = Path("data/audio")
@@ -26,7 +28,7 @@ class AudioCache:
 
     def get(self, clip: Clip) -> Path | None:
         path = self._dir / file_name(clip)
-        return path if path.is_file() else None
+        return path if path.is_file() and is_mp3(path.read_bytes()) else None
 
     def put(self, clip: Clip, audio: bytes) -> Path:
         """Written to a `.part` file first, so an interrupted run leaves no broken MP3."""

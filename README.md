@@ -97,6 +97,9 @@ Create a free (F0) Speech resource in the Azure portal, put its key and region (
 - `--voice NAME`, or `AZURE_SPEECH_VOICE` in `.env`, sets the voice (default `ru-RU-SvetlanaNeural`).
 - `--no-audio` makes cards without sound and needs no Azure key.
 - `--dry-run` also shows the clips, the characters and the minimum time.
+- If Azure does not have the voice, or no clip at all can be made, the command exits with an error and
+  writes no deck; a file already there is left alone. If only some clips fail, the deck is written and
+  the notes without sound are listed.
 - Clips are cached in `data/audio/`, so nothing is made twice. `--max-tts-chars N` (default 50,000)
   caps the characters sent per run; the free tier allows 500,000 a month and 20 requests a minute, so
   a first deck of 90 notes takes ten minutes or more.

@@ -14,14 +14,20 @@ from anki_flashcard_maker.audio.client import (
     TTSRateLimited,
     TTSRefused,
     TTSRequestFailed,
+    TTSVoiceRejected,
 )
+from anki_flashcard_maker.audio.mp3 import is_mp3
 from anki_flashcard_maker.audio.ssml import Clip
 
 MAX_RETRIES = 2
 WINDOW_SECONDS = 60.0
+# The longest wait before trying again, whatever Retry-After says: two of F0's windows (D47).
+MAX_RETRY_AFTER_SECONDS = 120.0
 DEFAULT_MAX_TTS_CHARS = 50_000
 
 Progress = Callable[[int, int], None]
+# Called before a rate-limit wait: the seconds, and what Azure asked for, if it said.
+OnWait = Callable[[float, float | None], None]
 
 
 @dataclass(slots=True)
@@ -72,6 +78,8 @@ class SynthOutcome:
     requests: int = 0
     capped: list[Clip] = field(default_factory=list)
     failed: dict[Clip, str] = field(default_factory=dict)
+    # Voices Azure does not have; their clips are in `failed`.
+    rejected_voices: set[str] = field(default_factory=set)
     # Why the run stopped sending requests early, if it did.
     stopped: str | None = None
 
@@ -94,6 +102,7 @@ def synthesize(
     *,
     pacer: Pacer | None = None,
     progress: Progress | None = None,
+    on_wait: OnWait | None = None,
 ) -> SynthOutcome:
     """Cached clips cost nothing; the rest are requested one by one. TTSCredentialsError is
     left to the caller; anything already made stays in the cache."""
@@ -111,7 +120,10 @@ def synthesize(
         if outcome.stopped is not None:
             outcome.failed[clip] = outcome.stopped
             continue
-        _request(clip, backend, cache, budget, pacer, outcome)
+        if clip.voice in outcome.rejected_voices:
+            outcome.failed[clip] = f"Azure has no voice named {clip.voice}"
+            continue
+        _request(clip, backend, cache, budget, pacer, outcome, on_wait)
         if progress is not None:
             progress(n, len(missing))
     return outcome
@@ -124,6 +136,7 @@ def _request(
     budget: CharBudget,
     pacer: Pacer,
     outcome: SynthOutcome,
+    on_wait: OnWait | None,
 ) -> None:
     for attempt in range(MAX_RETRIES + 1):
         if not budget.take(clip.chars):
@@ -138,7 +151,15 @@ def _request(
                 outcome.stopped = f"still {err} after {MAX_RETRIES} retries"
                 outcome.failed[clip] = outcome.stopped
                 return
-            pacer.pause(WINDOW_SECONDS if err.retry_after is None else err.retry_after)
+            asked = err.retry_after
+            seconds = min(WINDOW_SECONDS if asked is None else asked, MAX_RETRY_AFTER_SECONDS)
+            if on_wait is not None:
+                on_wait(seconds, asked)
+            pacer.pause(seconds)
+        except TTSVoiceRejected as err:
+            outcome.rejected_voices.add(clip.voice)
+            outcome.failed[clip] = str(err)
+            return
         except TTSRefused as err:
             outcome.stopped = str(err)
             outcome.failed[clip] = outcome.stopped
@@ -147,5 +168,8 @@ def _request(
             outcome.failed[clip] = str(err)
             return
         else:
+            if not is_mp3(audio):
+                outcome.failed[clip] = "the reply was not MP3 audio"
+                return
             outcome.files[clip] = cache.put(clip, audio)
             return
