@@ -564,7 +564,13 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   156 → 0, the same 154 media files, none unused or missing. `tests/test_reimport.py` repeats this on
   a small deck. The rendered card was clicked in Qt WebEngine (Anki desktop's engine), Chromium and WebKit:
   silent until clicked, one clip at a time.
-- **UNVERIFIED:** the full Anki desktop window, AnkiDroid and AnkiMobile on real devices.
+- **Confirmed on Windows Anki desktop (2026-12-23):** the installed Anki 26.11 (Qt WebEngine 6.11.2) was run on a
+  throwaway copy of the owner's collection. All 8 button clicks on two cards, front and back, played: `play()`
+  succeeded and Windows received sound each time. A first report of "no sound" was the output device:
+  Windows had switched to Bluetooth headphones when they reconnected, which the owner confirmed. No code changed.
+- **UNVERIFIED:** AnkiDroid and AnkiMobile (iPhone) on real devices: whether the buttons play, and whether a tap
+  on one also flips the card. The stress in example sentences (plain text, D38) has not been checked by a
+  Russian speaker either, nor the words listed in D41.
 - **Known cost:** Anki does not see these clips as audio, so its replay key (R), "Replay audio" and
   auto-advance's "wait for audio" do nothing for them.
 - **Alternatives:** Turning autoplay off in the deck options (a setting, per person). `[sound:…]` with the

@@ -12,8 +12,12 @@ audio-samples/
 *.sqlite
 *.sqlite-journal
 
-# Scratch input text for trying the lemmas command
+# Built decks
+*.apkg
+
+# Scratch input texts
 text.txt
+his-text.txt
 
 # Per-user Claude Code settings
 .claude/settings.local.json
