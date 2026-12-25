@@ -60,7 +60,7 @@ meaning of each entry, e.g. "castle / lock") and the example's English translati
 except the example sentence and its translation comes from Wiktionary. Decks made before the
 current note type (v3) used an older one: delete those cards before importing a new deck. Words
 whose base form is ambiguous (стали: стать or сталь) are resolved by the AI from the sentence
-they appear in and tagged `ai-resolved-ambiguity`; if the AI is off or capped they use
+they appear in and tagged `ai-resolved-ambiguity`; if the AI is off or gives an invalid answer they use
 pymorphy3's most likely reading and are tagged `ambiguous`, so you can check them in the
 browser. Words with no Wiktionary entry get no card and are listed at the end. Importing again
 updates existing cards instead of duplicating them. `--keep-stopwords` and `--keep-names` work as for `lemmas`.
@@ -107,13 +107,17 @@ cp .env.example .env   # then fill in ANTHROPIC_API_KEY
   50 notes writes the sentences. A text giving 89 notes needs three calls.
 - Every valid result is cached in `data/ai_cache.sqlite` (`--ai-cache PATH` to move it), so
   running the same text again costs nothing. Rejected sentences are not cached; they are retried
-  once in the same run and listed if they still fail.
-- `--max-api-calls N` (default 10) is a hard cap per run. Past it, words fall back as with
-  `--no-ai`, and the command says which.
+  once in the same run.
+- If the AI fails, or a limit or cap stops it, the command exits with an error and writes no deck; a file already there is
+  left alone. Finished sentences are kept, so running it again continues.
+- A word the AI gives no valid sentence for is left out of the deck and listed at the end. If it is already in Anki, importing
+  the deck doesn't change its card.
+- `--max-api-calls N` (default 10) is a hard cap per run.
 - `--dry-run` prints the prompts and the exact JSON each call would send, the cache hits and the
   call count, then exits without calling the API or writing anything.
 - `--no-ai` makes cards with no AI at all: no example sentence, ambiguous words take the top
-  reading. No key is needed.
+  reading. No key is needed. **Importing that deck removes existing sentences and their sound from those notes if they
+  are already in Anki.**
 
 ### Audio (Azure Speech)
 
@@ -125,9 +129,15 @@ Create a free (F0) Speech resource in the Azure portal, put its key and region (
 - `--voice NAME`, or `AZURE_SPEECH_VOICE` in `.env`, sets the voice (default `ru-RU-SvetlanaNeural`).
 - `--no-audio` makes cards without sound and needs no Azure key.
 - `--dry-run` also shows the clips, the characters and the minimum time.
-- If Azure does not have the voice, or no clip at all can be made, the command exits with an error and
-  writes no deck; a file already there is left alone. If only some clips fail, the deck is written and
-  the notes without sound are listed.
+- If any sound can't be made, the command exits with an error and writes no deck; a file already there is left alone.
+  Run it again to try again, or add `--allow-missing-sound` to make the deck without the missing sound. **Importing
+  that deck removes existing sound from those notes if they are already in Anki.** A voice Azure doesn't have is always
+  an error.
+- Before anything is sent to the AI, `deck` checks that Azure answers, accepts the key and has the voice. This is free, and
+  is skipped if every AI answer is already cached. It can't tell whether Azure's own free allowance is used up.
+  It also stops there if the words alone would need more characters than `--max-tts-chars` or this month's limit allows.
+- Before anything is sent, `deck` and `audio-sample` check that the folders they save to can be written to. The deck is saved
+  under a temporary name in its folder and then swapped in, so a failed save never damages an existing deck.
 - Clips are cached in `data/audio/`, so nothing is made twice. `--max-tts-chars N` (default 50,000)
   caps the characters sent per run; the free tier allows 500,000 a month and 20 requests a minute, so
   a first deck of 90 notes takes ten minutes or more.

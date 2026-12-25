@@ -1,7 +1,7 @@
 """The audio step of `ankimaker deck`: which clips each note needs, and attaching them (D38).
 
-Single words are sent as Wiktionary's IPA (D36). Example sentences are sent as plain text,
-so the voice chooses their stress.
+Single words are asked for with Wiktionary's stress and IPA (D36, D52). Example sentences have no
+stress marks, so the voice chooses their stress.
 """
 
 from __future__ import annotations
@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from anki_flashcard_maker.audio.cache import AudioCache
-from anki_flashcard_maker.audio.phonemes import azure_ipa, syllable_count
-from anki_flashcard_maker.audio.ssml import Clip, phoneme_body, text_body
+from anki_flashcard_maker.audio.phonemes import syllable_count
+from anki_flashcard_maker.audio.ssml import Clip
 from anki_flashcard_maker.audio.synth import SynthOutcome, minimum_seconds, missing_clips
-from anki_flashcard_maker.normalize import strip_stress
+from anki_flashcard_maker.audio.voice import VoiceService
 from anki_flashcard_maker.notes import NoteData, spoken_forms
 
 # Average length of the cached AI sentences, for estimating those not written yet.
@@ -34,7 +34,7 @@ class NoteClips:
 @dataclass(slots=True)
 class AudioPlan:
     notes: list[NoteClips] = field(default_factory=list)
-    # Words of several syllables with no usable IPA: the voice chooses their stress.
+    # Words of several syllables whose stress the voice chooses.
     unverified_stress: list[str] = field(default_factory=list)
 
     @property
@@ -43,19 +43,18 @@ class AudioPlan:
         return [clip for note in self.notes for clip in note.all]
 
 
-def plan_audio(notes: Sequence[NoteData], voice: str) -> AudioPlan:
+def plan_audio(notes: Sequence[NoteData], service: VoiceService, voice: str) -> AudioPlan:
     plan = AudioPlan()
     unverified: dict[str, None] = {}
     for note in notes:
         clips = NoteClips()
         for form in spoken_forms(note.entries):
-            text = strip_stress(form)
-            ipa = azure_ipa(form, note.pronunciations.get(form, ()))
-            if ipa is None and syllable_count(form) > 1 and "ё" not in form.lower():
+            clip, stressed = service.word(voice, form, note.pronunciations.get(form, ()))
+            if not stressed and syllable_count(form) > 1 and "ё" not in form.lower():
                 unverified[form] = None
-            clips.words.append(Clip(voice, phoneme_body(text, ipa) if ipa else text_body(text)))
+            clips.words.append(clip)
         if note.example:
-            clips.sentence = Clip(voice, text_body(note.example.ru))
+            clips.sentence = service.sentence(voice, note.example.ru)
         plan.notes.append(clips)
     plan.unverified_stress = list(unverified)
     return plan
@@ -84,10 +83,10 @@ def audio_dry_run_text(
     cache: AudioCache,
     voice: str,
     max_chars: int,
-    per_minute: int,
+    per_minute: int | None,
     unwritten_sentences: int,
 ) -> str:
-    """What the audio step would send, without calling Azure or writing anything."""
+    """What the audio step would send, without calling the voice service or writing anything."""
     clips = list(dict.fromkeys(plan.clips))
     missing = missing_clips(clips, cache)
     requests = len(missing) + unwritten_sentences

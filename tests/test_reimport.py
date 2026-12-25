@@ -14,9 +14,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fake_ai import FakeBackend, echo_lemma
+from fake_ai import FakeBackend, Item, echo_lemma
 from fake_tts import FakeTTS
+from fake_world import World
 
+from anki_flashcard_maker.ai.client import AITransientError
 from anki_flashcard_maker.apkg import MODEL_ID
 from anki_flashcard_maker.cli import main
 
@@ -155,3 +157,76 @@ def test_autoplay_cards_already_studied_become_click_to_play(
     assert {p.name for p in Path(col.media.dir()).iterdir()} == files  # same media, no copies
     check = col.media.check()
     assert list(check.unused) == [] and list(check.missing) == []
+
+
+# Problems with the AI never remove what is already in Anki (D58)
+
+
+def _fields(col: Any) -> dict[str, dict[str, str]]:
+    return {n["Lemma"]: dict(n.items()) for n in map(col.get_note, col.find_notes(""))}
+
+
+@pytest.fixture
+def studied(world: World, monkeypatch: pytest.MonkeyPatch, col: Any) -> World:
+    """A complete deck, imported and partly learned. The next one is made later, by an AI that has
+    to write every sentence again."""
+    monkeypatch.setattr("genanki.package.time", SimpleNamespace(time=lambda: START))
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    assert world.deck(text=TEXT) == 0
+    _import(col, world.out)
+    assert all(n["Example"] and n["SentenceAudio"] for n in _fields(col).values())
+    _study(col)
+    world.ai_cache.unlink()
+    monkeypatch.setattr("genanki.package.time", SimpleNamespace(time=lambda: START + 600))
+    return world
+
+
+@pytest.mark.parametrize("problem", ["down", "cap"])
+def test_an_ai_failure_leaves_the_complete_deck_to_import(
+    studied: World, col: Any, problem: str
+) -> None:
+    fields, progress, deck = _fields(col), _progress(col), studied.out.read_bytes()
+
+    def down(system: str, items: list[Item]) -> list[Item]:
+        raise AITransientError("API error 529")
+
+    if problem == "down":
+        studied.respond = down
+    assert studied.deck(*(["--max-api-calls", "1"] if problem == "cap" else []), text=TEXT) == 1
+    assert studied.out.read_bytes() == deck
+    _import(col, studied.out)
+    assert _fields(col) == fields and _progress(col) == progress
+
+
+def test_a_word_left_out_is_not_changed_by_the_import(studied: World, col: Any) -> None:
+    fields, progress = _fields(col), _progress(col)
+
+    def new_sentences_but_one(system: str, items: list[Item]) -> list[Item]:
+        out = echo_lemma(system, items)
+        for item, answer in zip(items, out, strict=True):
+            if "ru" in answer:
+                bad = item["lemma"] == "делать"
+                answer["ru"] = "Да." if bad else answer["ru"].replace("сегодня", "завтра")
+        return out
+
+    studied.respond = new_sentences_but_one
+    assert studied.deck(text=TEXT) == 0
+    log = _import(col, studied.out)
+    after = _fields(col)
+    assert len(log.updated) == len(fields) - 1 and len(log.new) == 0
+    assert after["де́лать"] == fields["де́лать"]
+    others = [n for lemma, n in after.items() if lemma != "де́лать"]
+    assert others and all("завтра" in n["Example"] and n["SentenceAudio"] for n in others)
+    assert _progress(col) == progress
+
+
+def test_no_ai_removes_sentences_as_it_warns(
+    studied: World, col: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lemmas = _fields(col).keys()
+    assert studied.deck("--no-ai", text=TEXT) == 0
+    assert "removes existing sentences and their sound" in capsys.readouterr().err
+    _import(col, studied.out)
+    after = _fields(col)
+    assert all(not after[k]["Example"] and not after[k]["SentenceAudio"] for k in lemmas)
+    assert all(after[k]["WordAudio"] for k in lemmas)

@@ -85,7 +85,7 @@ Technical details go to the terminal, never with a key in them.
 
 1. **Tests for the existing guards** (issue #5): key redirects, output format, pacing, rate limit, default cap, stress warning.
 2. **Monthly limits,** for the command line too, with the README reminder about provider settings (D55).
-3. **Replaceable voice layer,** and no deck with missing sound without agreement. No new voice yet: that is issue #8, due by
+3. **Replaceable voice layer,** and no deck with missing sound without agreement (D57). No new voice yet: that is issue #8, due by
    15 January 2027.
 4. **The page.**
 5. **Letting the learner in safely.** Not to be built yet; compared below.

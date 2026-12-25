@@ -18,7 +18,7 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
   go on the same note as separate senses, not on separate notes.
 - Stress marks come from Wiktionary, never guessed. AI sentences carry no stress marks.
 - An ambiguous word is resolved by the LLM per occurrence, from its sentence, then the stopword
-  and name filters run again on the chosen lemma (D32). With `--no-ai`, past the call cap, or
+  and name filters run again on the chosen lemma (D32). With `--no-ai` or
   on an invalid answer it takes pymorphy3's top-scored reading and the note is tagged
   `ambiguous` (D24). Words with no Wiktionary entry get no card; they are listed instead.
 - AI calls are batched, every valid result is cached locally, each run has a hard call cap, and
@@ -35,7 +35,12 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 - API keys never reach the browser. Monthly limits are enforced by the app for the command line and the
   page alike, are on by default, and can't be changed from the page. Anything that sends a paid request
   must call `UsageLedger.reserve` (`usage.py`) first, retries included (D55).
+- A new voice is a subclass of `VoiceService` (`audio/voice.py`); deck making doesn't change. Azure's clip file names must
+  never change, or every clip is paid for again (D57).
 - Never make a deck with missing sound unless the user has explicitly agreed to it for that deck.
+- Never make a deck with missing sentences, except with `--no-ai`. If the AI fails or a limit or cap stops it, there is no deck;
+  a word with no valid sentence is left out and listed (D58).
+- Save a deck under a temporary name in its folder and swap it in. Check every folder before paying for anything (D58).
 - The page must work on a phone and make sense to someone who isn't technical, errors included.
 
 ## Testing rules

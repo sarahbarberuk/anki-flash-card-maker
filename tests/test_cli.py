@@ -174,30 +174,27 @@ def test_deck_dry_run_writes_and_sends_nothing(
     assert "Dry run" in out and '"sentence": "Мы стали делать замок."' in out
 
 
-def test_deck_cap_zero_falls_back(
+def test_deck_cap_zero_writes_no_deck(
     tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     backend = FakeBackend(echo_lemma)
     args = _deck_args(tmp_path, db_path, "Мы стали делать.", "--max-api-calls", "0")
-    assert main(args, ai_backend=backend) == 0
+    assert main(args, ai_backend=backend) == 1
     assert backend.calls == []
-    captured = capsys.readouterr()
-    assert (
-        "1 tagged ambiguous, 0 tagged ai-resolved-ambiguity, 0 with an example sentence"
-        in captured.out
-    )
-    assert "--max-api-calls reached" in captured.err
+    assert not (tmp_path / "out.apkg").exists()
+    assert "--max-api-calls 0 was reached" in capsys.readouterr().err
 
 
-def test_deck_reports_rejected_examples(
+def test_deck_names_the_words_with_no_valid_example(
     tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def too_short(system: str, items: list[Item]) -> list[Item]:
         return [{"id": it["id"], "ru": "Да.", "en": "Yes."} for it in items]
 
     args = _deck_args(tmp_path, db_path, "Мы делаем.")
-    assert main(args, ai_backend=FakeBackend(too_short)) == 0
-    assert "No example for 1 word(s): делать (1 words, not 5–12)" in capsys.readouterr().err
+    assert main(args, ai_backend=FakeBackend(too_short)) == 1
+    assert "no valid sentence for any word: делать (1 words, not 5–12)" in capsys.readouterr().err
+    assert not (tmp_path / "out.apkg").exists()
 
 
 def test_deck_without_credentials_suggests_no_ai(

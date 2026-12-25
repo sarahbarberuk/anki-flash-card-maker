@@ -10,7 +10,13 @@ from fake_ai import FakeBackend, Item, echo_lemma
 
 from anki_flashcard_maker.ai.batch import CallBudget
 from anki_flashcard_maker.ai.cache import AICache
-from anki_flashcard_maker.ai.deck import AIReport, FilterFlags, dry_run_text, make_notes_with_ai
+from anki_flashcard_maker.ai.deck import (
+    AIReport,
+    AIStopped,
+    FilterFlags,
+    dry_run_text,
+    make_notes_with_ai,
+)
 from anki_flashcard_maker.ai.examples import (
     example_item,
     example_task,
@@ -123,7 +129,7 @@ def test_every_note_gets_an_ai_example_and_reruns_are_free(
     assert notes2["находить"].example == example
 
 
-def test_rejected_example_is_retried_then_reported(
+def test_word_whose_example_is_rejected_twice_is_left_out(
     lemmatizer: Lemmatizer, db: WiktionaryDB, cache: AICache
 ) -> None:
     def partner(system: str, items: list[Item]) -> list[Item]:
@@ -133,16 +139,15 @@ def test_rejected_example_is_retried_then_reported(
     backend = FakeBackend(partner)
     notes, _, report = run("Он найти.", lemmatizer, db, cache, backend)
     assert len(backend.calls) == 2  # first try and one retry
-    assert notes["найти"].example is None
-    assert report.examples_rejected == [("найти", "does not use the lemma")]
+    assert notes == {}
+    assert report.left_out == [("найти", "does not use the lemma")]
 
 
-def test_cap_leaves_examples_out(lemmatizer: Lemmatizer, db: WiktionaryDB, cache: AICache) -> None:
+def test_cap_gives_no_notes(lemmatizer: Lemmatizer, db: WiktionaryDB, cache: AICache) -> None:
     backend = FakeBackend(steel_or_become)
-    notes, _, report = run("Нож из стали.", lemmatizer, db, cache, backend, max_calls=1)
+    with pytest.raises(AIStopped, match=r"--max-api-calls 1 was reached with \d+ example"):
+        run("Нож из стали.", lemmatizer, db, cache, backend, max_calls=1)
     assert len(backend.calls) == 1  # resolution only
-    assert notes["сталь"].example is None
-    assert "сталь" in report.examples_capped
 
 
 def test_validator(lemmatizer: Lemmatizer) -> None:

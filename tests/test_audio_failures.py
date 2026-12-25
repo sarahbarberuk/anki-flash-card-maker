@@ -111,7 +111,9 @@ def test_no_audio_at_all_writes_no_deck(
     assert "Wrote" not in captured.out
 
 
-def test_one_failed_clip_still_writes_a_deck(run: Callable[..., int], tmp_path: Path) -> None:
+def test_one_failed_clip_writes_a_deck_only_if_allowed(
+    run: Callable[..., int], tmp_path: Path
+) -> None:
     """HTTP 400 for one word, in a voice Azure has, is that word's problem."""
     healthy = _azure([VOICE], [])
 
@@ -120,7 +122,9 @@ def test_one_failed_clip_still_writes_a_deck(run: Callable[..., int], tmp_path: 
             raise _http_error(400)
         return healthy(request)
 
-    assert run("Он находит замок.", opener) == 0
+    assert run("Он находит замок.", opener) == 1
+    assert (tmp_path / "out.apkg").read_bytes() == OLD_DECK
+    assert run("Он находит замок.", opener, "--allow-missing-sound") == 0
     assert (tmp_path / "out.apkg").read_bytes() != OLD_DECK
 
 
@@ -180,7 +184,7 @@ def test_deck_survives_a_cut_connection(
         calls += 1
         return healthy(request) if calls == 1 else cut(request)
 
-    assert run("Он находит замок.", opener) == 0
+    assert run("Он находит замок.", opener, "--allow-missing-sound") == 0
     assert calls == 2
     assert "Audio stopped early: could not reach Azure" in capsys.readouterr().err
 
@@ -220,6 +224,22 @@ def test_bad_cached_file_is_made_again(tmp_path: Path, cached: bytes) -> None:
     outcome = synthesize([clip], tts, AudioCache(tmp_path), CharBudget(100))
     assert len(tts.calls) == 1 and outcome.hits == 0
     assert path.read_bytes() == silent_mp3(clip.ssml)
+
+
+def test_a_clip_cut_short_while_saving_never_gets_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.write_bytes
+
+    def full(self: Path, data: bytes) -> int:
+        real(self, data[: len(data) // 2])
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    clip = Clip(VOICE, "дом")
+    with pytest.raises(OSError):
+        AudioCache(tmp_path).put(clip, silent_mp3("x"))
+    assert not (tmp_path / file_name(clip)).exists()
 
 
 @pytest.mark.parametrize("audio", [FRAME * 2, silent_mp3("x"), FRAME * 9 + b"TAG" + bytes(125)])

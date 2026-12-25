@@ -438,10 +438,11 @@ def test_failed_calls_count_in_full(claude: Claude, failure: Callable[[], Any]) 
 
 @pytest.mark.parametrize("failure", [f for f in FAILURES if f is not FAILURES[0]])
 def test_the_call_cap_counts_every_request(
-    claude: Claude, deck: Callable[..., int], failure: Callable[[], Any]
+    claude: Claude, deck: Callable[..., int], tmp_path: Path, failure: Callable[[], Any]
 ) -> None:
     claude.always = failure
-    assert deck("Он находит замок.", "--no-audio", "--max-api-calls", "4") == 0
+    assert deck("Он находит замок.", "--no-audio", "--max-api-calls", "4") == 1
+    assert (tmp_path / "out.apkg").read_bytes() == OLD_DECK
     assert len(claude.requests) <= 4
     assert UsageLedger().used("anthropic") >= len(claude.requests) * 16000 * 0.5
 
