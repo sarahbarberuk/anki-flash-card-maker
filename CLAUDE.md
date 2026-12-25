@@ -2,7 +2,8 @@
 Turns pasted Russian text into Anki cards for a beginner Russian learner.
 
 ## Code style
-- Idiomatic, fully typed Python (3.12, `mypy --strict`, ruff) and TypeScript (`strict: true`).
+- Idiomatic, fully typed Python (3.12, `mypy --strict`, ruff). The web page is plain HTML, CSS and
+  JavaScript with no build step (D49).
 - Python is managed with uv; tests use pytest. Run: `uv run pytest`, `uv run ruff check`, `uv run mypy src`.
 - Python package: `anki_flashcard_maker` (in `src/`). CLI command: `ankimaker`.
 
@@ -29,6 +30,13 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 - After changing the card template, run the browser tests too: `uv run --group integration pytest`
   runs everything. CI does the same and fails on any skipped test (D43).
 
+## Web app rules (D48–D54)
+- Listen on 127.0.0.1 only. A password is required before anyone else can reach it.
+- API keys never reach the browser. Monthly limits are enforced by the app for the command line and the
+  page alike, are on by default, and can't be changed from the page.
+- Never make a deck with missing sound unless the user has explicitly agreed to it for that deck.
+- The page must work on a phone and make sense to someone who isn't technical, errors included.
+
 ## Testing rules
 - Write the test first and show it failing for the right reason before changing the code.
 - Don't weaken or delete an existing test without telling the user why.
@@ -50,7 +58,8 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 2. .apkg export via genanki, Wiktionary data only (no AI, no audio): `ankimaker deck`. (done)
 3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences. (done)
 4. Audio via Azure Speech (free F0 tier). (done; phones and sentence stress still to be checked, issue #6)
-5. Next.js + FastAPI on Vercel Hobby: password login, daily card limit.  ← next
+5. Web app, on this computer only: one page served by FastAPI. Spec: `docs/phase5-spec.md`.  ← current
+   Later: let the learner in from their own device, with a password.
 
 ## Data
 - Raw kaikki JSONL goes in `data/raw/` and the built DB at `data/ru_wiktionary.sqlite`. Both are gitignored.

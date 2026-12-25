@@ -128,7 +128,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 
 ## D20. Open question: how phase 5 gets Wiktionary data on Vercel Hobby
 - **Date:** 2026-12-19
-- **Status:** Open. Decide when phase 5 starts, once the hosting size limits are checked.
+- **Status:** Closed by D48: the app runs locally and uses the local database.
 - **Question:** The full database (62,507 entries, built from a 948 MB dump) may not fit in a Vercel Hobby function bundle. Which of these should phase 5 use?
   - **Local DB:** ship `data/ru_wiktionary.sqlite` with the backend. Simplest, and lookups stay offline, but it depends on the bundle size limit.
   - **Trimmed DB:** build a smaller database (for example only lemmas that fit a frequency list, or without glosses and etymology fields we don't show) and ship that.
@@ -481,7 +481,8 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   The Azure Speech SDK (a large native dependency for one HTTP call).
 
 ## D39. Audio cost controls: a file cache, a character cap and pacing
-- **Status:** The wait after HTTP 429 is changed by D47 (at most 120 seconds).
+- **Status:** The wait after HTTP 429 is changed by D47 (at most 120 seconds). D50 will add a monthly
+  limit, tracked locally.
 - **Date:** 2026-12-23
 - **Decision:** Each clip is stored in `data/audio/` (gitignored, `--audio-cache` to move it) under a name
   that is a hash of the voice, output format and SSML content, so nothing is generated twice and a
@@ -592,6 +593,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   that may not be skipped (a new one could be forgotten).
 
 ## D44. No deck is written when the voice is rejected or there is no audio at all
+- **Status:** To be tightened by D51: a deck missing only some sound will need the user's agreement too.
 - **Date:** 2026-12-23
 - **Decision:** `deck` exits 1, writes nothing and leaves an existing file alone if Azure does not have the voice, or
   if not one clip is available (every request failed, or the character cap allowed none). Azure answers a bad
@@ -628,3 +630,70 @@ Newest entries go at the bottom. A decision that changes later is marked superse
 - **Why:** F0's limit is per 60 seconds, so a longer wait does not mean pacing; a value of a day would have hung the
   command silently. After the retries it stops, and running again later continues from the cache.
 - **Alternatives:** Stopping at once when asked to wait longer (gives up on a brief overload).
+
+The decisions below were approved on 2026-12-25 for phase 5 (spec: `docs/phase5-spec.md`). Each says which
+part builds it; until that part is merged, the behaviour is planned, not present.
+
+## D48. The web app runs only on the owner's computer
+- **Date:** 2026-12-25
+- **Decision:** Replaces the roadmap's Vercel Hobby hosting, password login and daily card limit. The app listens on
+  127.0.0.1 only and has no password while that is so. A password is required before anyone else can reach it (part 5).
+  It uses the local dictionary database. (Part 4.)
+- **Why:** Nothing is exposed, so there is less to get wrong, and a full deck takes longer than a Vercel Hobby function
+  may run (300 seconds). Monthly spending limits (D50) do the job the daily card limit was meant for.
+- **Checked:** a server listening on 127.0.0.1 inside WSL opened from Windows at both `localhost` and `127.0.0.1`, and
+  was refused at WSL's own network address (2026-12-25, WSL2 in NAT mode, using PowerShell, not a browser).
+- **Alternatives:** Vercel from the start (above). Listening on the home network (anyone on it could spend the quota).
+
+## D49. One page served by FastAPI, without Next.js
+- **Date:** 2026-12-25
+- **Decision:** FastAPI serves one page of plain HTML, CSS and JavaScript, started by `ankimaker web`. (Part 4.)
+- **Why:** One program to start, no build step, and all the work is in Python already.
+- **Alternatives:** Next.js in front of FastAPI, as in the old roadmap (a second program and toolchain for one page).
+
+## D50. Monthly limits: $1 for Anthropic, 400,000 characters for Azure
+- **Date:** 2026-12-25
+- **Decision:** On by default, counted per calendar month in one local record shared by the command line and the web app.
+  The most a request could use is recorded before it is sent and corrected afterwards, so a crash or a failed call still
+  counts. A request that could pass the limit is not sent. If the record can't be read, or the model's price isn't
+  known, nothing is sent. The limits are changed in a settings file, never from the page. (Part 2.)
+- **Why:** The owner wants no possible bill. 400,000 leaves a margin under F0's 500,000 free characters.
+- **Known cost:** Deleting the record resets the count, and other uses of the same keys are not seen. The provider's own
+  settings (prepaid credit without auto-reload, the F0 tier) are the backstop; the README will remind the owner.
+- **Found while planning:** the Anthropic library retries a failed call twice by default, and D34's call cap doesn't count
+  those retries. Part 2 fixes this.
+- **Alternatives:** Only the per-run caps (many runs add up). Asking the providers for usage (needs admin keys, and lags).
+
+## D51. No deck with missing sound without the user's agreement
+- **Date:** 2026-12-25
+- **Decision:** Tightens D38 and D44. If any clip can't be made, no deck is written until the user agrees, for that deck,
+  to go without the missing sound. The app checks that the voice service answers before it spends anything on AI.
+  (Part 3; the page's version is in part 4.)
+- **Why:** Azure stops around 2027-01-22. With some clips cached, a deck would otherwise be partly silent, and
+  importing it would remove sound from cards already in Anki.
+- **Alternatives:** Writing the deck with a warning, as now (easily missed, above all on a phone).
+
+## D52. The voice service is replaceable; the new voice is chosen later
+- **Date:** 2026-12-25
+- **Decision:** Deck making asks a voice service for a word (with Wiktionary's IPA and stressed spelling) or a sentence, and
+  each service turns that into its own request. It also states its voices, limits and pacing. Clips made with Azure keep
+  their file names, so none is made again. Azure won't be upgraded. Silero v5 is tried first, then Piper, by 2027-01-15
+  (issue #8). (Part 3.)
+- **Why:** Requests are Azure's own markup today, so another service couldn't be used without changing deck making.
+- **Alternatives:** Upgrading Azure (the owner declined). Google (charges automatically past its free allowance).
+
+## D53. Closing the page doesn't stop a deck; cancelling keeps what was made
+- **Date:** 2026-12-25
+- **Decision:** One deck is made at a time, by the server, not the page. Opening the page again shows its progress or
+  result. Cancelling stops before the next request; finished clips and sentences stay cached, and everything sent stays
+  counted. (Part 4.)
+- **Why:** A deck takes about ten minutes, and phones close pages in the background.
+- **Alternatives:** Tying the work to the open page (a locked phone would lose it).
+
+## D54. The app is designed for the learner, not only the owner
+- **Date:** 2026-12-25
+- **Decision:** The learner will later use it on their own phone or laptop. From the start the page must work on a phone,
+  use plain words in every message, and never receive an API key. How the learner gets in is decided in part 5; the spec
+  recommends a private Tailscale connection plus a password.
+- **Why:** Fitting these in later would mean redoing the page.
+- **Alternatives:** Building for the owner first and reworking it.
