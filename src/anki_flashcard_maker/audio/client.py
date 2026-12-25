@@ -2,7 +2,7 @@
 
 The key and region come from the environment, or from a `.env` file in the current directory,
 at run time. The key is never logged, printed or put in an error. Tests replace the backend
-with a fake (`TTSBackend`).
+with a fake.
 """
 
 from __future__ import annotations
@@ -13,13 +13,24 @@ import os
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from email.message import Message
-from typing import IO, Protocol
+from typing import IO
 
 from dotenv import find_dotenv, load_dotenv
 
-from anki_flashcard_maker.audio.ssml import billable_chars
-from anki_flashcard_maker.usage import UsageLedger
+from anki_flashcard_maker.audio.phonemes import azure_ipa
+from anki_flashcard_maker.audio.ssml import AZURE, Clip, billable_chars, phoneme_body, text_body
+from anki_flashcard_maker.audio.voice import (
+    TTSCredentialsError,
+    TTSRateLimited,
+    TTSRefused,
+    TTSRequestFailed,
+    TTSVoiceRejected,
+    VoiceService,
+)
+from anki_flashcard_maker.normalize import strip_stress
+from anki_flashcard_maker.usage import Service
 
 DEFAULT_VOICE = "ru-RU-SvetlanaNeural"
 OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
@@ -33,31 +44,8 @@ CREDENTIALS_HINT = (
     "set AZURE_SPEECH_KEY and AZURE_SPEECH_REGION in .env or the environment "
     "(for decks, --no-audio makes cards without sound)"
 )
-
-
-class TTSCredentialsError(Exception):
-    """No key or region, or Azure rejected them."""
-
-
-class TTSRefused(Exception):
-    """Azure cannot serve further requests (quota used up, access denied, unreachable):
-    stop this run. Clips already made are cached, so running again continues."""
-
-
-class TTSRateLimited(Exception):
-    """HTTP 429. `retry_after` is in seconds, if Azure gave it."""
-
-    def __init__(self, retry_after: float | None = None) -> None:
-        super().__init__("rate limited (HTTP 429)")
-        self.retry_after = retry_after
-
-
-class TTSVoiceRejected(Exception):
-    """Azure has no such voice, so no clip in it can be made (D44)."""
-
-
-class TTSRequestFailed(Exception):
-    """This one request gave no audio."""
+_REJECTED_KEY = f"Azure rejected the key for this region (HTTP 401): {CREDENTIALS_HINT}"
+_UNREACHABLE = "could not reach Azure: check the network and AZURE_SPEECH_REGION"
 
 
 def choose_voice(flag: str | None) -> str:
@@ -69,15 +57,6 @@ def choose_voice(flag: str | None) -> str:
     if not re.fullmatch(r"ru-RU-[A-Za-z0-9:.-]+", voice):
         raise ValueError(f"not a Russian Azure voice (such as {DEFAULT_VOICE}): {voice}")
     return voice
-
-
-class TTSBackend(Protocol):
-    # Pacing limit for this service; None means no pacing.
-    requests_per_minute: int | None
-
-    def synthesize(self, ssml: str) -> bytes:
-        """Return the MP3 for one SSML document."""
-        ...
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -107,8 +86,11 @@ def _retry_after(headers: Message | None) -> float | None:
     return float(value) if value and value.isdigit() else None
 
 
-class AzureBackend:
-    requests_per_minute: int | None = F0_REQUESTS_PER_MINUTE
+class AzureBackend(VoiceService):
+    name = AZURE
+    label = "Azure"
+    counts_towards: Service | None = "azure"
+    requests_per_minute = F0_REQUESTS_PER_MINUTE
 
     def __init__(self) -> None:
         self._credentials: tuple[str, str] | None = None
@@ -131,22 +113,64 @@ class AzureBackend:
             self._credentials = (key, region)
         return self._credentials
 
+    def choose_voice(self, wanted: str | None) -> str:
+        return choose_voice(wanted)
+
+    def word(self, voice: str, stressed: str, ipa: Sequence[str]) -> tuple[Clip, bool]:
+        text = strip_stress(stressed)
+        phones = azure_ipa(stressed, ipa)
+        body = phoneme_body(text, phones) if phones else text_body(text)
+        return Clip(voice, body), phones is not None
+
+    def sentence(self, voice: str, text: str) -> Clip:
+        return Clip(voice, text_body(text))
+
+    def request(self, clip: Clip) -> str:
+        return clip.ssml
+
+    def billable(self, request: str) -> int:
+        return billable_chars(request)
+
+    def _list_voices(self) -> frozenset[str]:
+        """The names of Azure's voices. Asking is free."""
+        key, region = self._get_credentials()
+        request = urllib.request.Request(
+            f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
+            headers={"Ocp-Apim-Subscription-Key": key, "User-Agent": "ankimaker"},
+        )
+        return frozenset(str(v["ShortName"]) for v in json.loads(_open(request)))
+
+    def _check(self, voice: str) -> None:
+        """Reads the list of voices. It shows that Azure answers, accepts the key and has the
+        voice, but not that there is quota left."""
+        try:
+            self._voices = self._list_voices()
+        except urllib.error.HTTPError as err:
+            if err.code == 401:
+                raise TTSCredentialsError(_REJECTED_KEY) from None
+            raise TTSRefused(f"Azure isn't working for this key (HTTP {err.code})") from None
+        except NETWORK_ERRORS:
+            raise TTSRefused(_UNREACHABLE) from None
+        except (ValueError, TypeError, KeyError):
+            self._voices = frozenset()
+        if not self._voices:
+            raise TTSRefused("Azure's list of voices made no sense")
+        if voice not in self._voices:
+            raise TTSVoiceRejected(self._no_voice(voice))
+
     def _is_unknown_voice(self, voice: str) -> bool:
         """Whether Azure's list of voices lacks this one. False if the list can't be read."""
         if self._voices is None:
-            key, region = self._get_credentials()
-            request = urllib.request.Request(
-                f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
-                headers={"Ocp-Apim-Subscription-Key": key, "User-Agent": "ankimaker"},
-            )
             try:
-                listed = json.loads(_open(request))
-                self._voices = frozenset(str(v["ShortName"]) for v in listed)
+                self._voices = self._list_voices()
             except (*NETWORK_ERRORS, ValueError, TypeError, KeyError):
                 self._voices = frozenset()
         return bool(self._voices) and voice not in self._voices
 
-    def synthesize(self, ssml: str) -> bytes:
+    def _no_voice(self, voice: str) -> str:
+        return f"Azure has no voice named {voice} in region {self._get_credentials()[1]}"
+
+    def _send(self, ssml: str) -> bytes:
         key, region = self._get_credentials()
         request = urllib.request.Request(
             f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1",
@@ -159,16 +183,11 @@ class AzureBackend:
             },
             method="POST",
         )
-        # Counted before sending and never taken back: whether a failed request was charged
-        # can't be known (D55).
-        UsageLedger().reserve("azure", billable_chars(ssml))
         try:
             audio = _open(request)
         except urllib.error.HTTPError as err:
             if err.code == 401:
-                raise TTSCredentialsError(
-                    f"Azure rejected the key for this region (HTTP 401): {CREDENTIALS_HINT}"
-                ) from None
+                raise TTSCredentialsError(_REJECTED_KEY) from None
             if err.code == 403:
                 raise TTSRefused(
                     "Azure refused (HTTP 403): the monthly quota may be used up"
@@ -177,14 +196,10 @@ class AzureBackend:
                 raise TTSRateLimited(_retry_after(err.headers)) from None
             voice = re.search(r'<voice name="([^"]*)"', ssml)
             if err.code == 400 and voice and self._is_unknown_voice(voice[1]):
-                raise TTSVoiceRejected(
-                    f"Azure has no voice named {voice[1]} in region {region}"
-                ) from None
+                raise TTSVoiceRejected(self._no_voice(voice[1])) from None
             raise TTSRequestFailed(f"HTTP {err.code}") from None
         except NETWORK_ERRORS:
-            raise TTSRefused(
-                "could not reach Azure: check the network and AZURE_SPEECH_REGION"
-            ) from None
+            raise TTSRefused(_UNREACHABLE) from None
         if not audio:
             raise TTSRequestFailed("empty reply")
         return audio

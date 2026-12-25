@@ -9,15 +9,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from anki_flashcard_maker.audio.cache import AudioCache
-from anki_flashcard_maker.audio.client import (
-    TTSBackend,
+from anki_flashcard_maker.audio.mp3 import is_mp3
+from anki_flashcard_maker.audio.ssml import Clip
+from anki_flashcard_maker.audio.voice import (
+    TTSCredentialsError,
     TTSRateLimited,
     TTSRefused,
     TTSRequestFailed,
     TTSVoiceRejected,
+    VoiceService,
 )
-from anki_flashcard_maker.audio.mp3 import is_mp3
-from anki_flashcard_maker.audio.ssml import Clip
+from anki_flashcard_maker.usage import MonthlyLimitReached
 
 MAX_RETRIES = 2
 WINDOW_SECONDS = 60.0
@@ -26,7 +28,7 @@ MAX_RETRY_AFTER_SECONDS = 120.0
 DEFAULT_MAX_TTS_CHARS = 50_000
 
 Progress = Callable[[int, int], None]
-# Called before a rate-limit wait: the seconds, and what Azure asked for, if it said.
+# Called before a rate-limit wait: the seconds, and what the service asked for, if it said.
 OnWait = Callable[[float, float | None], None]
 
 
@@ -78,10 +80,12 @@ class SynthOutcome:
     requests: int = 0
     capped: list[Clip] = field(default_factory=list)
     failed: dict[Clip, str] = field(default_factory=dict)
-    # Voices Azure does not have; their clips are in `failed`.
+    # Voices the service does not have; their clips are in `failed`.
     rejected_voices: set[str] = field(default_factory=set)
     # Why the run stopped sending requests early, if it did.
     stopped: str | None = None
+    # What stopped it, if that was the monthly limit or the key.
+    error: MonthlyLimitReached | TTSCredentialsError | None = None
 
 
 def missing_clips(clips: Iterable[Clip], cache: AudioCache) -> list[Clip]:
@@ -89,27 +93,32 @@ def missing_clips(clips: Iterable[Clip], cache: AudioCache) -> list[Clip]:
     return [c for c in dict.fromkeys(clips) if cache.get(c) is None]
 
 
-def minimum_seconds(requests: int, per_minute: int) -> int:
+def minimum_seconds(requests: int, per_minute: int | None) -> int:
     """The pacing time alone for this many requests."""
+    if per_minute is None:
+        return 0
     return max(0, (requests - 1) // per_minute) * int(WINDOW_SECONDS)
 
 
 def synthesize(
     clips: Iterable[Clip],
-    backend: TTSBackend,
+    service: VoiceService,
     cache: AudioCache,
     budget: CharBudget,
     *,
     pacer: Pacer | None = None,
     progress: Progress | None = None,
     on_wait: OnWait | None = None,
+    unavailable: str | None = None,
 ) -> SynthOutcome:
-    """Cached clips cost nothing; the rest are requested one by one. TTSCredentialsError is
-    left to the caller; anything already made stays in the cache."""
-    outcome = SynthOutcome()
-    pacer = pacer or Pacer(backend.requests_per_minute)
+    """Cached clips cost nothing; the rest are requested one by one. If the service is already
+    known to be `unavailable`, and why, nothing is requested."""
+    outcome = SynthOutcome(stopped=unavailable)
+    pacer = pacer or Pacer(service.requests_per_minute)
     missing: list[Clip] = []
     for clip in dict.fromkeys(clips):
+        if clip.service != service.name:
+            raise ValueError(f"a clip for {clip.service} was given to {service.name}")
         path = cache.get(clip)
         if path is None:
             missing.append(clip)
@@ -121,9 +130,9 @@ def synthesize(
             outcome.failed[clip] = outcome.stopped
             continue
         if clip.voice in outcome.rejected_voices:
-            outcome.failed[clip] = f"Azure has no voice named {clip.voice}"
+            outcome.failed[clip] = f"{service.label} has no voice named {clip.voice}"
             continue
-        _request(clip, backend, cache, budget, pacer, outcome, on_wait)
+        _request(clip, service, cache, budget, pacer, outcome, on_wait)
         if progress is not None:
             progress(n, len(missing))
     return outcome
@@ -131,7 +140,7 @@ def synthesize(
 
 def _request(
     clip: Clip,
-    backend: TTSBackend,
+    service: VoiceService,
     cache: AudioCache,
     budget: CharBudget,
     pacer: Pacer,
@@ -145,7 +154,7 @@ def _request(
         pacer.wait()
         outcome.requests += 1
         try:
-            audio = backend.synthesize(clip.ssml)
+            audio = service.synthesize(service.request(clip))
         except TTSRateLimited as err:
             if attempt == MAX_RETRIES:
                 outcome.stopped = f"still {err} after {MAX_RETRIES} retries"
@@ -159,6 +168,10 @@ def _request(
         except TTSVoiceRejected as err:
             outcome.rejected_voices.add(clip.voice)
             outcome.failed[clip] = str(err)
+            return
+        except (MonthlyLimitReached, TTSCredentialsError) as err:
+            outcome.stopped, outcome.error = str(err), err
+            outcome.failed[clip] = outcome.stopped
             return
         except TTSRefused as err:
             outcome.stopped = str(err)

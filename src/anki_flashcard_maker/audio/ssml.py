@@ -6,13 +6,17 @@ import re
 from dataclasses import dataclass
 from xml.sax.saxutils import escape, quoteattr
 
+AZURE = "azure"
+
 
 @dataclass(frozen=True, slots=True)
 class Clip:
-    """One piece of speech: the voice and what goes inside its <voice> element."""
+    """One piece of speech: the voice, what it is given to say, and the service it belongs to. For
+    Azure the body is what goes inside <voice>; another service has its own notation."""
 
     voice: str
     body: str
+    service: str = AZURE
 
     @property
     def chars(self) -> int:
@@ -21,6 +25,7 @@ class Clip:
 
     @property
     def ssml(self) -> str:
+        """Azure's request for the clip."""
         return (
             '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ru-RU">'
             f"<voice name={quoteattr(self.voice)}>{self.body}</voice></speak>"

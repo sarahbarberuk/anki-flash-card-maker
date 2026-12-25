@@ -78,7 +78,7 @@ def test_words_use_ipa_and_sentences_are_plain(db_path: Path) -> None:
     with WiktionaryDB(db_path) as db:
         notes, _ = build_notes(resolve_occurrences(extract_lemmas("Он находит.")), db)
     notes[0].example = CardExample("Он хочет находить старый замок.", "x")
-    (clips,) = plan_audio(notes, "ru-RU-X").notes
+    (clips,) = plan_audio(notes, FakeTTS(), "ru-RU-X").notes
     assert [c.body for c in clips.words] == [
         '<phoneme alphabet="ipa" ph="nə.xʌ.ˈdʲitʲ">находить</phoneme>',
         '<phoneme alphabet="ipa" ph="nʌj.ˈtʲi">найти</phoneme>',
@@ -91,7 +91,7 @@ def test_word_without_ipa_is_plain_and_listed(db_path: Path) -> None:
     with WiktionaryDB(db_path) as db:
         notes, _ = build_notes(resolve_occurrences(extract_lemmas("Он находит.")), db)
     notes[0].pronunciations = {}
-    plan = plan_audio(notes, "ru-RU-X")
+    plan = plan_audio(notes, FakeTTS(), "ru-RU-X")
     assert [c.body for c in plan.clips] == ["находить", "найти"]
     assert plan.unverified_stress == ["находи́ть", "найти́"]
 
@@ -161,16 +161,20 @@ def test_voice_setting(monkeypatch: pytest.MonkeyPatch) -> None:
         choose_voice("en-US-AvaNeural")
 
 
-def test_cap_and_refusal_still_write_a_deck(
+def test_cap_and_refusal_write_a_deck_only_if_allowed(
     tmp_path: Path, db_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     args = _args(tmp_path, db_path, "Он находит.", "--no-ai")
-    assert main([*args, "--max-tts-chars", "60"], tts_backend=FakeTTS()) == 0
+    assert main([*args, "--max-tts-chars", "60"], tts_backend=FakeTTS()) == 1
     err = capsys.readouterr().err
     assert "--max-tts-chars reached: 1 clip(s)" in err
     assert "Audio missing on 1 note(s): находить" in err and "removes existing sound" in err
     refused = FakeTTS(errors=[TTSRefused("quota")])
-    assert main(args, tts_backend=refused) == 0
+    assert main(args, tts_backend=refused) == 1
+    assert "quota" in capsys.readouterr().err
+    assert not (tmp_path / "out.apkg").exists()
+    refused = FakeTTS(errors=[TTSRefused("quota")])
+    assert main([*args, "--allow-missing-sound"], tts_backend=refused) == 0
     assert "Audio stopped early: quota" in capsys.readouterr().err
 
 

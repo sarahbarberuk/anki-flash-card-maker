@@ -7,6 +7,7 @@ time. It is never logged or printed. Tests replace the backend with a fake (`AIB
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any, Protocol, TypeVar
 
 import anthropic
@@ -52,6 +53,22 @@ class AIBackend(Protocol):
     def complete(self, system: str, payload: str, schema: type[T]) -> T:
         """Send one request and return the response parsed into `schema`."""
         ...
+
+
+class CheckFirst:
+    """An AI backend that runs `check` before its first request. If that raises, nothing is
+    sent. A run that finds everything in the cache never checks."""
+
+    def __init__(self, backend: AIBackend, check: Callable[[], None]) -> None:
+        self.model = backend.model
+        self._backend = backend
+        self._check: Callable[[], None] | None = check
+
+    def complete(self, system: str, payload: str, schema: type[T]) -> T:
+        if self._check is not None:
+            self._check()
+            self._check = None
+        return self._backend.complete(system, payload, schema)
 
 
 def _tokens(response: Any) -> tuple[int, int] | None:

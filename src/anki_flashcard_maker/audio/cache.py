@@ -12,13 +12,17 @@ from pathlib import Path
 
 from anki_flashcard_maker.audio.client import OUTPUT_FORMAT
 from anki_flashcard_maker.audio.mp3 import is_mp3
-from anki_flashcard_maker.audio.ssml import Clip
+from anki_flashcard_maker.audio.ssml import AZURE, Clip
 
 DEFAULT_AUDIO_DIR = Path("data/audio")
 
 
 def file_name(clip: Clip) -> str:
-    blob = json.dumps([clip.voice, OUTPUT_FORMAT, clip.body], ensure_ascii=False)
+    if clip.service == AZURE:
+        parts = [clip.voice, OUTPUT_FORMAT, clip.body]  # as it was before D57: never change this
+    else:
+        parts = ["service", clip.service, clip.voice, clip.body]
+    blob = json.dumps(parts, ensure_ascii=False)
     return f"ankimaker-{hashlib.sha256(blob.encode()).hexdigest()[:24]}.mp3"
 
 

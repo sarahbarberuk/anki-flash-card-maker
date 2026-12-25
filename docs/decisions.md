@@ -499,7 +499,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   (would miss use from elsewhere; Azure's portal shows it).
 
 ## D38. What WordAudio and SentenceAudio contain
-- **Status:** The `[sound:…]` tags are superseded by D42 (used only with `--autoplay`). The rest stands.
+- **Status:** D57 changes what happens if some clips can't be made: no deck, unless the user allows it. The `[sound:…]` tags are superseded by D42 (used only with `--autoplay`). The rest stands.
 - **Date:** 2026-12-23
 - **Decision:**
   - **WordAudio:** `[sound:…]` tags for the spoken forms, in card order. For a verb: the first
@@ -594,7 +594,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   that may not be skipped (a new one could be forgotten).
 
 ## D44. No deck is written when the voice is rejected or there is no audio at all
-- **Status:** To be tightened by D51: a deck missing only some sound will need the user's agreement too.
+- **Status:** Tightened by D57. To be tightened by D51: a deck missing only some sound will need the user's agreement too.
 - **Date:** 2026-12-23
 - **Decision:** `deck` exits 1, writes nothing and leaves an existing file alone if Azure does not have the voice, or
   if not one clip is available (every request failed, or the character cap allowed none). Azure answers a bad
@@ -666,6 +666,7 @@ part builds it; until that part is merged, the behaviour is planned, not present
 - **Alternatives:** Only the per-run caps (many runs add up). Asking the providers for usage (needs admin keys, and lags).
 
 ## D51. No deck with missing sound without the user's agreement
+- **Status:** Built in D57 for the command line.
 - **Date:** 2026-12-25
 - **Decision:** Tightens D38 and D44. If any clip can't be made, no deck is written until the user agrees, for that deck,
   to go without the missing sound. The app checks that the voice service answers before it spends anything on AI.
@@ -675,6 +676,7 @@ part builds it; until that part is merged, the behaviour is planned, not present
 - **Alternatives:** Writing the deck with a warning, as now (easily missed, above all on a phone).
 
 ## D52. The voice service is replaceable; the new voice is chosen later
+- **Status:** The voice layer is built in D57; the new voice is still to be chosen.
 - **Date:** 2026-12-25
 - **Decision:** Deck making asks a voice service for a word (with Wiktionary's IPA and stressed spelling) or a sentence, and
   each service turns that into its own request. It also states its voices, limits and pacing. Clips made with Azure keep
@@ -742,3 +744,25 @@ part builds it; until that part is merged, the behaviour is planned, not present
 - **Alternatives:** Lowering a too-high setting to the maximum (hides the mistake). Setting `inference_geo` to `global` (the
   owner's choice is not to; a workspace that only allows the US would refuse it). Reading the region from the reply (not
   known before the call, or when it fails).
+
+## D57. The voice layer, and no deck with missing sound
+- **Date:** 2026-12-25
+- **Decision:** Builds D51 and D52 (part 3 of phase 5).
+  - **A voice service** is a subclass of `VoiceService` (`audio/voice.py`). It turns a word (stressed spelling and IPA) or a
+    sentence into its own request, and states its name, pacing and whether it costs money. Azure is the first one.
+  - **Limits:** the base class counts every request before sending it, so a service only declares which monthly limit it
+    counts towards. There is no default: a service that doesn't say can't be used.
+  - **Clip names:** Azure's are exactly as before. Any other service's name is part of its clips' file names, and a clip
+    given to the wrong service is an error.
+  - **Missing sound:** if any clip can't be made, for whatever reason, `deck` exits 1 and leaves an existing file alone.
+    `--allow-missing-sound` is the user's agreement for that run; its help text, the error that offers it and the result all
+    say that importing removes existing sound. A voice that doesn't exist is an error even then.
+  - **Check before the AI:** made just before the first AI request, so a fully cached run sends nothing. Azure's check reads its
+    free list of voices. It also stops if this month's limit is used up.
+- **Why:** Azure stops around 2027-01-22, and a partly silent deck would remove sound from cards already in Anki.
+- **Known gaps:** Azure's check can't see how much of Azure's own quota is left. A card with no example sentence, because the AI
+  gave no valid one, has no sentence to say and doesn't count as missing sound.
+- **UNVERIFIED:** the check against the real Azure.
+- **Not changed:** `audio-sample` compares three kinds of Azure request, so it is still only for Azure.
+- **Alternatives:** Checking at the start of every run (sends a request when nothing is needed). Making one real clip as the
+  check (costs characters). Leaving each service to count its own requests (easy to forget).
