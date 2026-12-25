@@ -75,7 +75,10 @@ showing the month's usage, and so does `--dry-run`.
 - Failed and repeated requests count in full, because they may have been charged.
 - Usage is recorded in `~/.local/state/ankimaker/usage.sqlite`. If it is damaged, nothing is sent. Don't delete it:
   that starts the count from zero.
-- To change a limit, create `~/.config/ankimaker/settings.toml`. If it has a mistake, nothing is sent.
+- Anthropic is counted at 1.1 times its price, because an account set to US-only processing pays that.
+- If the record has a later month than the computer's clock, nothing is sent until that is sorted out.
+- To change a limit, create `~/.config/ankimaker/settings.toml`. If it has a mistake, nothing is sent. The most it can ask for
+  is $5 and 450,000 characters. `deck` and `audio-sample` start by showing which settings file is in use, or that none was found.
 
   ```toml
   [monthly_limits]

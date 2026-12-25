@@ -1,4 +1,4 @@
-"""The monthly spending limits, and the record they are checked against (D50, D55).
+"""The monthly spending limits, and the record they are checked against (D50, D55, D56).
 
 The Anthropic and Azure clients call `UsageLedger.reserve` right before every request, so the
 command line and the web app cannot go around it. The record and the settings are in the user's
@@ -65,9 +65,14 @@ class Limits:
         return round(self.anthropic_usd * 1_000_000)
 
 
+# The most the settings file can ask for, so that a slip such as an extra zero can't get
+# through. Azure's free tier is 500,000.
+MAX_LIMITS = Limits(anthropic_usd=5.00, azure_characters=450_000)
+
+
 def load_limits() -> Limits:
     """The limits in the settings file, or the defaults if there is no file. A mistake in the
-    file is an error, never a reason to use the defaults."""
+    file is an error, never a reason to use the defaults or a lower limit."""
     try:
         data = tomllib.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -86,7 +91,28 @@ def load_limits() -> Limits:
         raise UsageRecordError(problem + "anthropic_usd must be a number of dollars, 0 or more")
     if type(chars) is not int or chars < 0:
         raise UsageRecordError(problem + "azure_characters must be a whole number, 0 or more")
+    if usd > MAX_LIMITS.anthropic_usd:
+        raise UsageRecordError(
+            problem + f"anthropic_usd is {usd:g}, but the most this app allows is "
+            f"${MAX_LIMITS.anthropic_usd:.2f} a month. Nothing is sent until it is lowered"
+        )
+    if chars > MAX_LIMITS.azure_characters:
+        raise UsageRecordError(
+            problem + f"azure_characters is {chars:,}, but the most this app allows is "
+            f"{MAX_LIMITS.azure_characters:,} a month. Nothing is sent until it is lowered"
+        )
     return Limits(float(usd), chars)
+
+
+def limits_text() -> str:
+    """One line for the user: the limits, and the settings file they come from."""
+    found = SETTINGS_PATH.exists()
+    limits = load_limits()
+    source = "settings file:" if found else "the defaults: no settings file found at"
+    return (
+        f"Monthly limits: {_dollars(limits.of('anthropic'))} for Anthropic, "
+        f"{limits.azure_characters:,} characters for Azure ({source} {SETTINGS_PATH})"
+    )
 
 
 def _now() -> datetime:
@@ -145,22 +171,40 @@ class UsageLedger:
         ).fetchone()
         return int(row[0])
 
+    def _this_month(self, con: sqlite3.Connection) -> datetime:
+        """The time now. Raises if the record already has a later month: then the clock is
+        wrong now, or was, and this month's total can't be trusted."""
+        # Read before the clock, so an entry another run makes at the turn of the month
+        # can't look like one from the future.
+        latest = con.execute("SELECT max(month) FROM usage").fetchone()[0]
+        now = _now()
+        if latest is not None and latest > f"{now:%Y-%m}":
+            raise UsageRecordError(
+                f"the usage record {USAGE_PATH} has an entry for {_month_name(latest)}, but this "
+                f"computer's clock says it is {_month_name(f'{now:%Y-%m}')}, so nothing was sent: "
+                "this month's usage can't be known. If the clock is wrong, put it right and try "
+                "again. If it is right, it was wrong when that entry was made: check this "
+                "month's usage with Anthropic and Azure before deleting the record, because "
+                "deleting it starts the count again from zero"
+            )
+        return now
+
     def used(self, service: Service) -> int:
         if not os.path.lexists(USAGE_PATH):
             return 0
         with _open(write=False) as con:
-            return self._used(con, service, f"{_now():%Y-%m}")
+            return self._used(con, service, f"{self._this_month(con):%Y-%m}")
 
     def reserve(self, service: Service, amount: int) -> int:
         """Record `amount`, the most the next request could use, before it is sent. Returns the
         entry, for `settle`. Raises SpendingError if the request must not be sent."""
         limit = load_limits().of(service)
-        now = _now()
-        month = f"{now:%Y-%m}"
         with _open(write=True) as con:
             # Takes the write lock before reading, so no other run can add to the total between
             # the check and the entry.
             con.execute("BEGIN IMMEDIATE")
+            now = self._this_month(con)  # after any wait, which could pass midnight
+            month = f"{now:%Y-%m}"
             used = self._used(con, service, month)
             if used + amount > limit:
                 con.execute("ROLLBACK")
@@ -178,6 +222,12 @@ class UsageLedger:
         larger amount stays."""
         with suppress(UsageRecordError), _open(write=True) as con:
             con.execute("UPDATE usage SET amount = ? WHERE id = ?", (amount, entry))
+
+
+def _month_name(month: str) -> str:
+    """ "2027-01" as "January 2027"."""
+    year, number = month.split("-")
+    return f"{calendar.month_name[int(number)]} {year}"
 
 
 def _limit_message(service: Service, used: int, limit: int, now: datetime) -> str:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from anki_flashcard_maker.ai.batch import CallBudget
@@ -36,7 +36,7 @@ from anki_flashcard_maker.lemmatize import Lemmatizer
 from anki_flashcard_maker.notes import NoteData, build_notes, lang_name
 from anki_flashcard_maker.pipeline import LemmaEntry, extract_lemmas
 from anki_flashcard_maker.resolution import resolve_occurrences
-from anki_flashcard_maker.usage import SpendingError, usage_text
+from anki_flashcard_maker.usage import SpendingError, limits_text, usage_text
 from anki_flashcard_maker.wiktionary.load import build_db
 from anki_flashcard_maker.wiktionary.lookup import (
     DEFAULT_DB_PATH,
@@ -226,6 +226,8 @@ def _cmd_deck(
     except ValueError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
+    if not (args.no_ai and args.no_audio) and _print_spending(limits_text):
+        return 1
     text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
     lemmatizer = Lemmatizer()
     lemmas = extract_lemmas(
@@ -278,7 +280,7 @@ def _cmd_deck(
                     unwritten,
                 )
             )
-        return _report_month()
+        return _print_spending(usage_text)
     if skipped:
         print(
             f"Skipped {len(skipped)} words with no Wiktionary entry: {', '.join(skipped)}",
@@ -312,13 +314,14 @@ def _cmd_deck(
         print(f"Voice: {voice}; {len(media)} audio file(s) in the deck")
         _report_synth(*audio)
     if report is not None or audio is not None:
-        _report_month()
+        _print_spending(usage_text)
     return 0
 
 
-def _report_month() -> int:
+def _print_spending(text: Callable[[], str]) -> int:
+    """Print a line about the limits; 1 if they or the usage record can't be trusted."""
     try:
-        print(usage_text())
+        print(text())
     except SpendingError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
@@ -374,6 +377,8 @@ def _compare_marks(samples: Sequence[Sample], outcome: SynthOutcome) -> str | No
 
 
 def _cmd_audio_sample(args: argparse.Namespace, tts_backend: TTSBackend | None) -> int:
+    if _print_spending(limits_text):
+        return 1
     texts = [str(t) for t in args.texts]
     if args.file:
         texts += Path(args.file).read_text(encoding="utf-8").splitlines()
