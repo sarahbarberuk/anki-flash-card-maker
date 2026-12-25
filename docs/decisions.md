@@ -414,6 +414,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   fixed). A random form per run (changes cache keys, so re-runs would pay again).
 
 ## D34. Cost controls: batching, a per-item cache, a call cap and a dry run
+- **Status:** D55 adds a monthly limit and makes the call cap count every request, the library's retries included.
 - **Date:** 2026-12-23
 - **Decision:** Each task sends its items as one JSON list with short ids, up to 50 items per
   call, and matches results back by id. Results are cached per item in SQLite
@@ -481,8 +482,8 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   The Azure Speech SDK (a large native dependency for one HTTP call).
 
 ## D39. Audio cost controls: a file cache, a character cap and pacing
-- **Status:** The wait after HTTP 429 is changed by D47 (at most 120 seconds). D50 will add a monthly
-  limit, tracked locally.
+- **Status:** The wait after HTTP 429 is changed by D47 (at most 120 seconds). D50 and D55
+  add a monthly limit, tracked locally.
 - **Date:** 2026-12-23
 - **Decision:** Each clip is stored in `data/audio/` (gitignored, `--audio-cache` to move it) under a name
   that is a hash of the voice, output format and SSML content, so nothing is generated twice and a
@@ -697,3 +698,27 @@ part builds it; until that part is merged, the behaviour is planned, not present
   recommends a private Tailscale connection plus a password.
 - **Why:** Fitting these in later would mean redoing the page.
 - **Alternatives:** Building for the owner first and reworking it.
+
+## D55. How the monthly limits are enforced
+- **Date:** 2026-12-25
+- **Decision:** Builds D50 (part 2 of phase 5).
+  - **Where:** in the Anthropic and Azure clients themselves, right before each request, so no command or page can go
+    around it.
+  - **What is counted:** Azure: the characters inside `<voice>`. Anthropic: first the most the call could cost (one token per
+    byte of prompt, 2,000 more for what the API adds, and the full 16,000 output tokens; about one US cent), then
+    corrected to the tokens the reply reports. A failed, cut-off or interrupted call keeps the full amount.
+  - **Retries:** the Anthropic library's own are turned off (`max_retries=0`). Ours replace them: up to two more tries for a
+    passing problem (busy, rate limited, connection lost), each counted against `--max-api-calls` and the month.
+  - **At a limit:** the command stops, exits 1 and writes no deck. This differs from the per-run caps, which still give a
+    partial deck.
+  - **Two runs at once:** the total is read and added to under one SQLite write lock.
+  - **In doubt, nothing is sent:** a damaged, empty, unreadable or read-only record; a mistake or an unknown name in the
+    settings; a model with no known price (`ai/pricing.py`).
+  - **Files:** `~/.local/state/ankimaker/usage.sqlite` and `~/.config/ankimaker/settings.toml`. In the home folder, not
+    `data/`: `.env` is found from any subfolder, so a record tied to the folder would have started again from zero there.
+  - Months are calendar months in UTC.
+- **Why:** The owner wants no possible bill, so every doubt is settled by counting more or sending less.
+- **Known cost:** Failed calls that were free still use up the allowance, about one US cent each for Anthropic. Usage before this
+  was built isn't counted. A deleted record can't be noticed. When a provider's own month starts is not confirmed.
+- **Alternatives:** Checking in the commands (easy to forget in the web app). A JSON file with a lock file (a crash can leave
+  either half done). Refunding calls that failed with an error status (it isn't certain they are free).

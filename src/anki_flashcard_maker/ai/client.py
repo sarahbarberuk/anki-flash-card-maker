@@ -6,20 +6,34 @@ time. It is never logged or printed. Tests replace the backend with a fake (`AIB
 
 from __future__ import annotations
 
-from typing import Protocol, TypeVar
+import json
+from typing import Any, Protocol, TypeVar
 
 import anthropic
 from dotenv import find_dotenv, load_dotenv
 from pydantic import BaseModel
 
+from anki_flashcard_maker.ai.pricing import cost
+from anki_flashcard_maker.usage import UsageLedger
+
 MODEL = "claude-haiku-5-5"
 MAX_TOKENS = 16000
+# Tokens the API may add around the prompt, such as its instructions for structured output.
+OVERHEAD_TOKENS = 2000
 
 T = TypeVar("T", bound=BaseModel)
 
 
 class AIBatchFailed(Exception):
     """One API call gave no usable output (refusal, cut off, schema failure, API error)."""
+
+
+class AITransientError(AIBatchFailed):
+    """A passing problem (busy, rate limited, connection lost): worth trying again."""
+
+    def __init__(self, reason: str, retry_after: float | None = None) -> None:
+        super().__init__(reason)
+        self.retry_after = retry_after
 
 
 class AICredentialsError(Exception):
@@ -40,6 +54,17 @@ class AIBackend(Protocol):
         ...
 
 
+def _tokens(response: Any) -> tuple[int, int] | None:
+    """The input and output tokens the reply says were used, if it says. We don't use prompt
+    caching; if it ever appears, a write is priced at its dearest (double) and a read in full."""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    written = 2 * (usage.cache_creation_input_tokens or 0)
+    read = usage.cache_read_input_tokens or 0
+    return usage.input_tokens + written + read, usage.output_tokens
+
+
 class AnthropicBackend:
     """Claude Haiku through `messages.parse` with structured output."""
 
@@ -52,13 +77,20 @@ class AnthropicBackend:
             # override=False (the default): a variable already set in the environment wins.
             load_dotenv(find_dotenv(usecwd=True))
             try:
-                self._client = anthropic.Anthropic()
+                # The library would send a failed request again by itself, up to twice, without
+                # us counting it. Our own retries are in `batch` (D55).
+                self._client = anthropic.Anthropic(max_retries=0)
             except anthropic.AnthropicError:
                 raise AICredentialsError(CREDENTIALS_HINT) from None
         return self._client
 
     def complete(self, system: str, payload: str, schema: type[T]) -> T:
         client = self._get_client()
+        ledger = UsageLedger()
+        # A token is at least one byte. A failed call keeps this full amount.
+        text = system + payload + json.dumps(schema.model_json_schema())
+        most = cost(self.model, len(text.encode()) + OVERHEAD_TOKENS, MAX_TOKENS)
+        entry = ledger.reserve("anthropic", most)
         try:
             response = client.messages.parse(
                 model=self.model,
@@ -71,16 +103,23 @@ class AnthropicBackend:
         except anthropic.AuthenticationError:
             raise AICredentialsError(CREDENTIALS_HINT) from None
         except anthropic.APIStatusError as err:
-            raise AIBatchFailed(f"API error {err.status_code}") from None
+            reason = f"API error {err.status_code}"
+            if err.status_code in (408, 409, 429) or err.status_code >= 500:
+                wait = err.response.headers.get("retry-after", "")
+                raise AITransientError(reason, float(wait) if wait.isdecimal() else None) from None
+            raise AIBatchFailed(reason) from None
         except anthropic.APIConnectionError:
-            raise AIBatchFailed("could not reach the API") from None
+            raise AITransientError("could not reach the API") from None
         except ValueError as err:  # pydantic.ValidationError on a cut-off or malformed reply
             raise AIBatchFailed(f"unparseable reply: {type(err).__name__}") from None
         except TypeError as err:
             # Older SDK releases raise TypeError when no credentials can be resolved.
             if "auth" in str(err).lower():
+                ledger.settle(entry, 0)  # nothing was sent
                 raise AICredentialsError(CREDENTIALS_HINT) from None
             raise
+        if (used := _tokens(response)) is not None:
+            ledger.settle(entry, cost(self.model, *used))
         if response.stop_reason != "end_turn":
             raise AIBatchFailed(f"stop reason {response.stop_reason}")
         parsed = response.parsed_output

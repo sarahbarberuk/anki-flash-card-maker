@@ -33,7 +33,8 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 ## Web app rules (D48–D54)
 - Listen on 127.0.0.1 only. A password is required before anyone else can reach it.
 - API keys never reach the browser. Monthly limits are enforced by the app for the command line and the
-  page alike, are on by default, and can't be changed from the page.
+  page alike, are on by default, and can't be changed from the page. Anything that sends a paid request
+  must call `UsageLedger.reserve` (`usage.py`) first, retries included (D55).
 - Never make a deck with missing sound unless the user has explicitly agreed to it for that deck.
 - The page must work on a phone and make sense to someone who isn't technical, errors included.
 

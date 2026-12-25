@@ -36,6 +36,7 @@ from anki_flashcard_maker.lemmatize import Lemmatizer
 from anki_flashcard_maker.notes import NoteData, build_notes, lang_name
 from anki_flashcard_maker.pipeline import LemmaEntry, extract_lemmas
 from anki_flashcard_maker.resolution import resolve_occurrences
+from anki_flashcard_maker.usage import SpendingError, usage_text
 from anki_flashcard_maker.wiktionary.load import build_db
 from anki_flashcard_maker.wiktionary.lookup import (
     DEFAULT_DB_PATH,
@@ -259,7 +260,7 @@ def _cmd_deck(
     except (FileNotFoundError, OutdatedDatabaseError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
-    except AICredentialsError as err:
+    except (AICredentialsError, SpendingError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     if args.dry_run:
@@ -277,7 +278,7 @@ def _cmd_deck(
                     unwritten,
                 )
             )
-        return 0
+        return _report_month()
     if skipped:
         print(
             f"Skipped {len(skipped)} words with no Wiktionary entry: {', '.join(skipped)}",
@@ -293,7 +294,7 @@ def _cmd_deck(
     else:
         try:
             media, outcome, chars = _add_audio(notes, args, voice, tts_backend)
-        except (TTSCredentialsError, NoAudioError) as err:
+        except (TTSCredentialsError, NoAudioError, SpendingError) as err:
             print(f"error: {err}", file=sys.stderr)
             return 1
         audio = outcome, chars
@@ -310,6 +311,17 @@ def _cmd_deck(
     if audio is not None:
         print(f"Voice: {voice}; {len(media)} audio file(s) in the deck")
         _report_synth(*audio)
+    if report is not None or audio is not None:
+        _report_month()
+    return 0
+
+
+def _report_month() -> int:
+    try:
+        print(usage_text())
+    except SpendingError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -395,7 +407,7 @@ def _cmd_audio_sample(args: argparse.Namespace, tts_backend: TTSBackend | None) 
             progress=_audio_progress,
             on_wait=_audio_wait,
         )
-    except TTSCredentialsError as err:
+    except (TTSCredentialsError, SpendingError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     out = Path(args.out)

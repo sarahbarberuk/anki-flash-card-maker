@@ -9,15 +9,19 @@ every call, retries included, counts against the run's `CallBudget`.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
 from anki_flashcard_maker.ai.cache import JSON, AICache, cache_key
-from anki_flashcard_maker.ai.client import AIBackend, AIBatchFailed
+from anki_flashcard_maker.ai.client import AIBackend, AIBatchFailed, AITransientError
 
 BATCH_SIZE = 50
+# Waits before sending a call again after a passing problem; Retry-After can make one longer.
+TRANSIENT_WAITS = (1.0, 4.0)
+MAX_WAIT_SECONDS = 60.0
 
 # Given an item and its raw result (without the id), return the result to keep
 # (possibly cleaned up) or a reason string if it is not usable.
@@ -126,7 +130,9 @@ def run_batched(
                     capped.extend(rest)
                 break
             outcome.calls += 1
-            retry.extend(_call(task, backend, cache, chunk, item_for, outcome, indexes, reasons))
+            retry.extend(
+                _call(task, backend, cache, budget, chunk, item_for, outcome, indexes, reasons)
+            )
         pending = retry
     for key in capped:
         reasons.pop(key, None)
@@ -137,10 +143,26 @@ def run_batched(
     return outcome
 
 
+def _complete(
+    task: TaskSpec, backend: AIBackend, budget: CallBudget, payload: str, outcome: BatchOutcome
+) -> ResultBatch:
+    """Send one call, and again after a passing problem. Each try counts against the budget."""
+    for wait in TRANSIENT_WAITS:
+        try:
+            return backend.complete(task.system, payload, task.schema)
+        except AITransientError as err:
+            if not budget.take():
+                raise
+            outcome.calls += 1
+            time.sleep(max(wait, min(err.retry_after or 0, MAX_WAIT_SECONDS)))
+    return backend.complete(task.system, payload, task.schema)
+
+
 def _call(
     task: TaskSpec,
     backend: AIBackend,
     cache: AICache,
+    budget: CallBudget,
     chunk: list[str],
     item_for: dict[str, JSON],
     outcome: BatchOutcome,
@@ -151,7 +173,7 @@ def _call(
     by_id = {str(n): key for n, key in enumerate(chunk, start=1)}
     payload = build_payload([item_for[k] for k in chunk])
     try:
-        response = backend.complete(task.system, payload, task.schema)
+        response = _complete(task, backend, budget, payload, outcome)
     except AIBatchFailed as err:
         for key in chunk:
             reasons[key] = f"API call failed ({err})"

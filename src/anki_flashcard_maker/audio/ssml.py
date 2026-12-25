@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from xml.sax.saxutils import escape, quoteattr
 
@@ -24,6 +25,12 @@ class Clip:
             '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ru-RU">'
             f"<voice name={quoteattr(self.voice)}>{self.body}</voice></speak>"
         )
+
+
+def billable_chars(ssml: str) -> int:
+    """`Clip.chars` for a whole document; all of it if there is no <voice>."""
+    body = re.search(r"<voice [^>]*>(.*)</voice>", ssml, re.DOTALL)
+    return len(body[1] if body else ssml)
 
 
 def text_body(text: str) -> str:
