@@ -39,7 +39,8 @@ FIELDS = (
     "Etymology",
     # D35: "ai" when the note has an example (all examples are AI-written, D33); not shown.
     "ExampleSource",
-    # D38, D42: <audio> or [sound:…] tags, or empty when there is no audio.
+    # D38, D42: <audio> or [sound:…] tags, or empty when there is no audio. WordAudio has the
+    # headword's; the other form of a verb has its own in AspectPair (D60).
     "WordAudio",
     "SentenceAudio",
 )
@@ -120,8 +121,8 @@ class NoteData:
     example: CardExample | None = None
     # Each spoken form (the word, and a verb's aspect partner) → Wiktionary's IPA for it (D37).
     pronunciations: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    # MP3 file names, set by the audio step (D38).
-    word_audio: tuple[str, ...] = ()
+    # MP3 file names, set by the audio step (D38). Words: each spoken form → its file.
+    word_audio: dict[str, str] = field(default_factory=dict)
     sentence_audio: str | None = None
 
 
@@ -245,8 +246,8 @@ def _pos_badges(entries: Iterable[Entry]) -> str:
     return "".join(f'<span class="pos">{b}</span>' for b in badges)
 
 
-def _labelled(forms: Iterable[str], label: str) -> str:
-    words = ", ".join(escape(f) for f in forms)
+def _labelled(forms: Iterable[str], label: str, buttons: dict[str, str]) -> str:
+    words = ", ".join(_with_button(f, buttons) for f in forms)
     return f'<span class="asp-word">{words}</span> <span class="asp">{label}</span>'
 
 
@@ -277,17 +278,18 @@ def spoken_forms(entries: tuple[Entry, ...]) -> list[str]:
     return list(dict.fromkeys([*forms, *_headword_forms(entries)]))
 
 
-def _aspect_pair(entries: Iterable[Entry]) -> str:
-    """Both aspects, imperfective first: находи́ть impf · найти́ pf."""
+def _aspect_pair(entries: Iterable[Entry], buttons: dict[str, str]) -> str:
+    """Both aspects, imperfective first: находи́ть impf · найти́ pf. `buttons` has the audio of
+    the forms that are not in the headword, which already has its own (D60)."""
     verb = _first_verb(entries)
     if verb is None or verb.aspect is None:
         return ""
     if verb.aspect == "biaspectual":
-        return _labelled([verb.stressed], "impf/pf")
+        return _labelled([verb.stressed], "impf/pf", buttons)
     impf, pf = _aspect_forms(verb)
-    parts = [_labelled(impf, "impf")] if impf else []
+    parts = [_labelled(impf, "impf", buttons)] if impf else []
     if pf:
-        parts.append(_labelled(pf, "pf"))
+        parts.append(_labelled(pf, "pf", buttons))
     return ' <span class="sep">·</span> '.join(parts)
 
 
@@ -401,21 +403,41 @@ def _audio_html(file_name: str, *, autoplay: bool) -> str:
     return f'<audio src="{file_name}" controls preload="none"></audio>'
 
 
+def _with_button(form: str, buttons: dict[str, str]) -> str:
+    if form not in buttons:
+        return escape(form)
+    return f'<span class="said">{escape(form)}<span class="audio">{buttons[form]}</span></span>'
+
+
+def _headword_audio(forms: list[str], buttons: dict[str, str]) -> str:
+    """The clip of a single headword, which the template puts after it. If there are several
+    (за́мок / замо́к), they are repeated here, each with its own button, and the template's script
+    takes away the plain ones (D60)."""
+    if not any(form in buttons for form in forms):
+        return ""
+    if len(forms) == 1:
+        return buttons[forms[0]]
+    return f'<span class="each">{" / ".join(_with_button(f, buttons) for f in forms)}</span>'
+
+
 def render_fields(note: NoteData, *, autoplay: bool = False) -> dict[str, str]:
     """HTML for each field in `FIELDS`; empty string where there is no data."""
     entries = note.entries
     example = note.example
+    headwords = _headword_forms(entries)
+    buttons = {f: _audio_html(name, autoplay=autoplay) for f, name in note.word_audio.items()}
+    others = {form: html for form, html in buttons.items() if form not in headwords}
     return {
         "Lemma": escape(headword(entries)),
         "PosBadge": _pos_badges(entries),
-        "AspectPair": _aspect_pair(entries),
+        "AspectPair": _aspect_pair(entries, others),
         "PresentForms": _present(note.present_forms),
         "Example": escape(example.ru) if example else "",
         "ExampleTranslation": escape(example.en) if example else "",
         "Answer": escape(short_answer(entries)),
         "Etymology": _etymology(note),
         "ExampleSource": "ai" if example else "",
-        "WordAudio": "".join(_audio_html(n, autoplay=autoplay) for n in note.word_audio),
+        "WordAudio": _headword_audio(headwords, buttons),
         "SentenceAudio": (
             _audio_html(note.sentence_audio, autoplay=autoplay) if note.sentence_audio else ""
         ),

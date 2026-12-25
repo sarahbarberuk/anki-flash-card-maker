@@ -47,4 +47,5 @@ def test_missing_browser_fails_in_ci(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     ci, local = _in_ci_and_locally("test_card_browser.py")
     assert ci.returncode == pytest.ExitCode.TESTS_FAILED, ci.stdout
     assert "could not run in CI" in ci.stdout
-    assert local.returncode == 0 and "2 skipped" in local.stdout
+    assert local.returncode == 0 and " skipped" in local.stdout
+    assert "passed" not in local.stdout and "failed" not in local.stdout

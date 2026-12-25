@@ -501,7 +501,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   (would miss use from elsewhere; Azure's portal shows it).
 
 ## D38. What WordAudio and SentenceAudio contain
-- **Status:** D57 changes what happens if some clips can't be made: no deck, unless the user allows it. The `[sound:…]` tags are superseded by D42 (used only with `--autoplay`). The rest stands.
+- **Status:** D57 changes what happens if some clips can't be made: no deck, unless the user allows it. The `[sound:…]` tags are superseded by D42 (used only with `--autoplay`). D60 changes where the buttons are: WordAudio no longer has the clip of a verb's other form. The rest stands.
 - **Date:** 2026-12-23
 - **Decision:**
   - **WordAudio:** `[sound:…]` tags for the spoken forms, in card order. For a verb: the first
@@ -830,3 +830,22 @@ part builds it; until that part is merged, the behaviour is planned, not present
 - **Alternatives:** A secret in the page's address (it would have to be typed or bookmarked, and the checks above already stop other
   sites). Starting an unfinished deck again by itself (it could spend without anyone asking). WebSockets for the progress
   (asking once a second is simpler, and recovers by itself).
+
+## D60. Each play button is beside the word it plays
+- **Date:** 2026-12-25
+- **Decision:** Changes D38. The learner's request.
+  - **Headword:** its one button plays the headword. The clip is in WordAudio, as before.
+  - **A verb's other form:** its button is beside it on the aspect line, so its clip is in AspectPair. The headword is
+    repeated on that line without a button. If several partners are listed, only the first has a clip (D38).
+  - **Two headwords (за́мок / замо́к):** each has its button right after it. WordAudio repeats the words with their buttons, and the
+    template's script removes the plain copy, so the Lemma field stays plain text.
+  - Cards for words with one form are unchanged, and so are the clips made, their names, the fields and the note type's ID.
+- **Why:** Both buttons were after the headword, imperfective first, so on a perfective verb's card the first one played the
+  other verb.
+- **Checked:** The first real deck (71 notes), built from copies of the caches by the old and new code with sending
+  blocked, imported one after the other with Anki's own importer: nothing sent, 0 new, 71 updated, cards and review log identical, the
+  same 154 media files, none unused or missing. 14 notes changed: 13 verbs and one with two headwords.
+- **Known cost:** Cards in Anki change only when their deck is made again and imported. Until then they keep both buttons after the headword.
+- **Alternatives:** A new field for the other form's clip (Anki would not update existing notes, D40). Moving the buttons with
+  a script only (cards already in Anki don't say which clip is which word). Buttons inside the Lemma field (file names would
+  show in Anki's browser and break searching for the word).

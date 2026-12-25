@@ -21,6 +21,7 @@ from fake_world import World
 from anki_flashcard_maker.ai.client import AITransientError
 from anki_flashcard_maker.apkg import MODEL_ID
 from anki_flashcard_maker.cli import main
+from anki_flashcard_maker.notes import NoteData, render_fields, spoken_forms
 
 pytest.importorskip("anki", reason="run with: uv run --with anki pytest tests/test_reimport.py")
 
@@ -155,6 +156,40 @@ def test_autoplay_cards_already_studied_become_click_to_play(
         assert card.question_av_tags() == card.answer_av_tags() == []
         assert "<audio src=" in card.question() and "<audio src=" in card.answer()
     assert {p.name for p in Path(col.media.dir()).iterdir()} == files  # same media, no copies
+    check = col.media.check()
+    assert list(check.unused) == [] and list(check.missing) == []
+
+
+def _as_before_d60(note: NoteData, *, autoplay: bool = False) -> dict[str, str]:
+    """Every word's button after the headword, imperfective first."""
+    fields = render_fields(note, autoplay=autoplay)
+    button = r'<span class="audio">(<audio [^>]*></audio>)</span>'
+    names = [note.word_audio[form] for form in spoken_forms(note.entries)]
+    audio = "".join(f'<audio src="{n}" controls preload="none"></audio>' for n in names)
+    return fields | {"AspectPair": re.sub(button, "", fields["AspectPair"]), "WordAudio": audio}
+
+
+def test_moving_the_buttons_keeps_progress_and_clips(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, db_path: Path, col: Any
+) -> None:
+    with monkeypatch.context() as before_d60:
+        before_d60.setattr("anki_flashcard_maker.apkg.render_fields", _as_before_d60)
+        _import(col, _deck(monkeypatch, tmp_path, db_path, 0))
+    verb = _fields(col)["находи́ть"]
+    assert verb["WordAudio"].count("<audio") == 2 and "<audio" not in verb["AspectPair"]
+    _study(col)
+    progress = _progress(col)
+    clips = {p.name for p in (tmp_path / "audio").iterdir()}
+    media = {p.name for p in Path(col.media.dir()).iterdir()}
+
+    log = _import(col, _deck(monkeypatch, tmp_path, db_path, 1))
+    assert len(log.new) == 0 and len(log.updated) == col.note_count()
+    assert _progress(col) == progress
+    assert [m["id"] for m in _ours(col)] == [MODEL_ID]
+    verb = _fields(col)["находи́ть"]
+    assert verb["WordAudio"].count("<audio") == verb["AspectPair"].count("<audio") == 1
+    assert {p.name for p in (tmp_path / "audio").iterdir()} == clips  # nothing made again
+    assert {p.name for p in Path(col.media.dir()).iterdir()} == media
     check = col.media.check()
     assert list(check.unused) == [] and list(check.missing) == []
 

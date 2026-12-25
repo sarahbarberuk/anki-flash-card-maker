@@ -145,8 +145,8 @@ cp .env.example .env   # then fill in ANTHROPIC_API_KEY
 
 ### Audio (Azure Speech)
 
-Cards get a play button for the word (verbs: imperfective, then perfective) and one for the example
-sentence. Words are pronounced from Wiktionary's IPA; in sentences the voice chooses the stress.
+Cards get a play button beside the word, one beside a verb's other form on the line below, and one beside the example
+sentence. Each plays the word or sentence it is next to. Words are pronounced from Wiktionary's IPA; in sentences the voice chooses the stress.
 Create a free (F0) Speech resource in the Azure portal, put its key and region (such as
 `westeurope`) in `.env` as `AZURE_SPEECH_KEY` and `AZURE_SPEECH_REGION`. Then `deck` adds audio by default:
 

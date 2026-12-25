@@ -103,8 +103,8 @@ def test_deck_with_audio(tmp_path: Path, db_path: Path, capsys: pytest.CaptureFi
     assert len(tts.calls) == 3
     notes, media = _read(tmp_path / "out.apkg", tmp_path)
     fields = notes[note_guid("находить")]
-    words = _sources(fields["WordAudio"])
-    assert len(words) == 2
+    words = [*_sources(fields["WordAudio"]), *_sources(fields["AspectPair"])]
+    assert len(words) == 2 and len(_sources(fields["WordAudio"])) == 1  # one beside each word
     said = [media[name].decode(errors="ignore") for name in words]  # MP3 bytes around the SSML
     assert "находить" in said[0] and "найти" in said[1]
     (sentence,) = _sources(fields["SentenceAudio"])
@@ -149,7 +149,8 @@ def test_another_voice_changes_only_the_audio(tmp_path: Path, db_path: Path) -> 
     assert not old_media.keys() & new_media.keys()
     for guid in old:
         changed = {name for name in FIELDS if old[guid][name] != new[guid][name]}
-        assert changed == {"WordAudio", "SentenceAudio"}
+        verb = {"AspectPair"} if old[guid]["AspectPair"] else set()  # the other form's button
+        assert changed == {"WordAudio", "SentenceAudio"} | verb
 
 
 def test_voice_setting(monkeypatch: pytest.MonkeyPatch) -> None:
