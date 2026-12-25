@@ -29,7 +29,12 @@ AI_RESOLVED_TAG = "ai-resolved-ambiguity"
 # player stays. A real <button> with class "tappable" is what the phone apps leave alone when
 # deciding whether a tap flips the card. The blur keeps the space bar for "Show answer".
 # Must not contain doubled braces: Anki would read them as a field.
+# First, headwords that are repeated with a button beside each (D60) lose their plain copy.
 AUDIO_SCRIPT = """<script>
+document.querySelectorAll(".lemma .each").forEach(function (each) {
+  var plain = each.closest(".lemma").querySelector(".plain");
+  if (plain) { plain.remove(); }
+});
 document.querySelectorAll(".audio audio[controls]").forEach(function (player) {
   var button = document.createElement("button");
   button.type = "button";
@@ -64,7 +69,7 @@ def _face(*, answer: bool) -> str:
     return (
         '<div class="panel">\n'
         '{{#PosBadge}}<div class="badges">{{PosBadge}}</div>{{/PosBadge}}\n'
-        '<div class="lemma">{{Lemma}}'
+        '<div class="lemma"><span class="plain">{{Lemma}}</span>'
         '{{#WordAudio}}<span class="audio">{{WordAudio}}</span>{{/WordAudio}}</div>\n'
         '{{#AspectPair}}<div class="aspects">{{AspectPair}}</div>{{/AspectPair}}\n'
         '{{#PresentForms}}<div class="present">{{PresentForms}}</div>{{/PresentForms}}\n'
@@ -132,6 +137,8 @@ hr.dash.short { width: 50%; }
 .example { font-size: 1.25em; }
 .translation { margin-top: 0.3em; color: #666; }
 .audio { margin-left: 0.3em; white-space: nowrap; }
+.said { white-space: nowrap; }
+.audio .each { white-space: normal; }
 .audio audio[controls] { height: 32px; max-width: 45%; vertical-align: middle; }
 .play { margin: 0; padding: 0.15em; border: none; background: none; cursor: pointer; }
 .replay-button { margin: 0 0.1em; text-decoration: none; }

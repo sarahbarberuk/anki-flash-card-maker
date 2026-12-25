@@ -68,11 +68,12 @@ def attach_audio(
     files: dict[Path, None] = {}
     incomplete: list[str] = []
     for note, clips in zip(notes, plan.notes, strict=True):
-        words = [outcome.files[c] for c in clips.words if c in outcome.files]
+        said = zip(spoken_forms(note.entries), clips.words, strict=True)
+        words = {form: outcome.files[c] for form, c in said if c in outcome.files}
         sentence = outcome.files.get(clips.sentence) if clips.sentence else None
-        note.word_audio = tuple(p.name for p in words)
+        note.word_audio = {form: p.name for form, p in words.items()}
         note.sentence_audio = sentence.name if sentence else None
-        files.update(dict.fromkeys([*words, *([sentence] if sentence else [])]))
+        files.update(dict.fromkeys([*words.values(), *([sentence] if sentence else [])]))
         if any(c not in outcome.files for c in clips.all):
             incomplete.append(note.lemma)
     return list(files), incomplete

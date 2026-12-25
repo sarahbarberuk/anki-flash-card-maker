@@ -79,7 +79,10 @@ def test_another_service_makes_the_same_deck_in_its_own_way(tmp_path: Path, db_p
     # The same cards, except for the sound, which is all the other service's.
     assert notes.keys() == azure.keys()
     for guid, fields in notes.items():
-        assert {name for name in FIELDS if fields[name] != azure[guid][name]} == AUDIO
+        verb = {"AspectPair"} if fields["AspectPair"] else set()  # the other form's button (D60)
+        assert {name for name in FIELDS if fields[name] != azure[guid][name]} == AUDIO | verb
+        words = [re.sub(r"<audio [^>]*>", "", n["AspectPair"]) for n in (fields, azure[guid])]
+        assert words[0] == words[1]
     assert len(media) == len(azure_media) and not media.keys() & azure_media.keys()
     assert all("other-v1|anna|" in made_from for made_from in media.values())
 
@@ -87,9 +90,10 @@ def test_another_service_makes_the_same_deck_in_its_own_way(tmp_path: Path, db_p
 def test_each_play_button_has_its_own_word(tmp_path: Path, db_path: Path) -> None:
     assert _deck(tmp_path, db_path, OtherVoice()) == 0
     notes, media = _read(tmp_path)
-    names = re.findall(r'src="([^"]+)"', notes[note_guid("находить")]["WordAudio"])
-    assert len(names) == 2
-    assert "anna|наход+ить" in media[names[0]] and "anna|найт+и" in media[names[1]]
+    fields = notes[note_guid("находить")]
+    (own,) = re.findall(r'src="([^"]+)"', fields["WordAudio"])
+    (other,) = re.findall(r'найти́<span class="audio"><audio src="([^"]+)"', fields["AspectPair"])
+    assert "anna|наход+ить" in media[own] and "anna|найт+и" in media[other]
 
 
 def test_clips_from_different_services_are_never_mixed_up(tmp_path: Path, db_path: Path) -> None:
