@@ -18,6 +18,9 @@ from typing import IO, Protocol
 
 from dotenv import find_dotenv, load_dotenv
 
+from anki_flashcard_maker.audio.ssml import billable_chars
+from anki_flashcard_maker.usage import UsageLedger
+
 DEFAULT_VOICE = "ru-RU-SvetlanaNeural"
 OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
 F0_REQUESTS_PER_MINUTE = 20
@@ -156,6 +159,9 @@ class AzureBackend:
             },
             method="POST",
         )
+        # Counted before sending and never taken back: whether a failed request was charged
+        # can't be known (D55).
+        UsageLedger().reserve("azure", billable_chars(ssml))
         try:
             audio = _open(request)
         except urllib.error.HTTPError as err:

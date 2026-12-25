@@ -8,6 +8,7 @@ from typing import Any
 import anthropic
 import pytest
 
+from anki_flashcard_maker import usage
 from anki_flashcard_maker.lemmatize import Lemmatizer
 from anki_flashcard_maker.wiktionary.load import build_db
 
@@ -73,3 +74,13 @@ def no_real_tts(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("tests must not call Azure")
 
     monkeypatch.setattr("anki_flashcard_maker.audio.client._open", refuse)
+
+
+@pytest.fixture(autouse=True)
+def own_usage_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Tests never touch the owner's real usage record or settings."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(usage, "USAGE_PATH", home / "state" / "usage.sqlite")
+    monkeypatch.setattr(usage, "SETTINGS_PATH", home / "settings.toml")

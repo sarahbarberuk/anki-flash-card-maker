@@ -65,6 +65,34 @@ pymorphy3's most likely reading and are tagged `ambiguous`, so you can check the
 browser. Words with no Wiktionary entry get no card and are listed at the end. Importing again
 updates existing cards instead of duplicating them. `--keep-stopwords` and `--keep-names` work as for `lemmas`.
 
+### Monthly spending limits
+
+On by default: **$1.00 a month for Anthropic and 400,000 characters a month for Azure** (its free tier gives
+500,000). Every command that sends anything obeys them, and they start again on the 1st (UTC). At a limit the
+command stops with an error and writes no deck; finished clips and sentences are kept. `deck` ends by
+showing the month's usage, and so does `--dry-run`.
+
+- Failed and repeated requests count in full, because they may have been charged.
+- Usage is recorded in `~/.local/state/ankimaker/usage.sqlite`. If it is damaged, nothing is sent. Don't delete it:
+  that starts the count from zero.
+- Anthropic is counted at 1.1 times its price, because an account set to US-only processing pays that.
+- If the record has a later month than the computer's clock, nothing is sent until that is sorted out.
+- To change a limit, create `~/.config/ankimaker/settings.toml`. If it has a mistake, nothing is sent. The most it can ask for
+  is $5 and 450,000 characters. `deck` and `audio-sample` start by showing which settings file is in use, or that none was found.
+
+  ```toml
+  [monthly_limits]
+  anthropic_usd = 1.00
+  azure_characters = 400000
+  ```
+
+> **Reminder: check these yourself.** The app can't see your accounts, other uses of the same keys, or anything sent
+> before it began counting. These settings are what stop a bill if its count is ever wrong:
+>
+> - [ ] **Anthropic Console, billing:** use prepaid credit, with **auto-reload off**.
+> - [ ] **Azure portal, your Speech resource:** the pricing tier is **Free (F0)**, not Standard (S0).
+> - [ ] Look at both again after changing a key, a plan or a resource.
+
 ### AI setup and cost controls
 
 The `deck` command calls the Anthropic API (model `claude-haiku-5-5`). Put your key in `.env`
