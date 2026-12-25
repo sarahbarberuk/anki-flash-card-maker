@@ -30,7 +30,7 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 - After changing the card template, run the browser tests too: `uv run --group integration pytest`
   runs everything. CI does the same and fails on any skipped test (D43).
 
-## Web app rules (D48–D54)
+## Web app rules (D48–D54, D59)
 - Listen on 127.0.0.1 only. A password is required before anyone else can reach it.
 - API keys never reach the browser. Monthly limits are enforced by the app for the command line and the
   page alike, are on by default, and can't be changed from the page. Anything that sends a paid request
@@ -41,6 +41,9 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 - Never make a deck with missing sentences, except with `--no-ai`. If the AI fails or a limit or cap stops it, there is no deck;
   a word with no valid sentence is left out and listed (D58).
 - Save a deck under a temporary name in its folder and swap it in. Check every folder before paying for anything (D58).
+- Every request goes through `OnlyThisPage` (`web/server.py`), so other websites can't use the app (D59).
+- Check sends, records and writes nothing. A deck never uses more than Check showed (D59).
+- The page shows only messages from `web/messages.py`, never an error's own text. Details go to the terminal, without keys.
 - The page must work on a phone and make sense to someone who isn't technical, errors included.
 
 ## Testing rules
@@ -64,7 +67,7 @@ Turns pasted Russian text into Anki cards for a beginner Russian learner.
 2. .apkg export via genanki, Wiktionary data only (no AI, no audio): `ankimaker deck`. (done)
 3. AI via Anthropic API (Haiku model): resolve ambiguous lemmas, example sentences. (done)
 4. Audio via Azure Speech (free F0 tier). (done; phones and sentence stress still to be checked, issue #6)
-5. Web app, on this computer only: one page served by FastAPI. Spec: `docs/phase5-spec.md`.  ← current
+5. Web app, on this computer only: one page served by FastAPI. Spec: `docs/phase5-spec.md`. (done, D59)
    Later: let the learner in from their own device, with a password.
 
 ## Data

@@ -639,6 +639,7 @@ part builds it; until that part is merged, the behaviour is planned, not present
 
 ## D48. The web app runs only on the owner's computer
 - **Date:** 2026-12-25
+- **Status:** Built in part 4; details in D59.
 - **Decision:** Replaces the roadmap's Vercel Hobby hosting, password login and daily card limit. The app listens on
   127.0.0.1 only and has no password while that is so. A password is required before anyone else can reach it (part 5).
   It uses the local dictionary database. (Part 4.)
@@ -650,6 +651,7 @@ part builds it; until that part is merged, the behaviour is planned, not present
 
 ## D49. One page served by FastAPI, without Next.js
 - **Date:** 2026-12-25
+- **Status:** Built in part 4; details in D59.
 - **Decision:** FastAPI serves one page of plain HTML, CSS and JavaScript, started by `ankimaker web`. (Part 4.)
 - **Why:** One program to start, no build step, and all the work is in Python already.
 - **Alternatives:** Next.js in front of FastAPI, as in the old roadmap (a second program and toolchain for one page).
@@ -689,6 +691,7 @@ part builds it; until that part is merged, the behaviour is planned, not present
 
 ## D53. Closing the page doesn't stop a deck; cancelling keeps what was made
 - **Date:** 2026-12-25
+- **Status:** Built in part 4; details in D59.
 - **Decision:** One deck is made at a time, by the server, not the page. Opening the page again shows its progress or
   result. Cancelling stops before the next request; finished clips and sentences stay cached, and everything sent stays
   counted. (Part 4.)
@@ -697,6 +700,7 @@ part builds it; until that part is merged, the behaviour is planned, not present
 
 ## D54. The app is designed for the learner, not only the owner
 - **Date:** 2026-12-25
+- **Status:** Built in part 4; details in D59.
 - **Decision:** The learner will later use it on their own phone or laptop. From the start the page must work on a phone,
   use plain words in every message, and never receive an API key. How the learner gets in is decided in part 5; the spec
   recommends a private Tailscale connection plus a password.
@@ -795,3 +799,34 @@ part builds it; until that part is merged, the behaviour is planned, not present
 - **Alternatives:** Writing the card without its sentence and warning (the import still removes the old one). Leaving out only the
   words an outage affected (a partial deck, easily taken for a complete one). An `--allow-missing-sentences` option (nobody
   needs it; `--no-ai` exists).
+
+## D59. How the page works
+- **Date:** 2026-12-25
+- **Decision:** Part 4 of phase 5. Carries out D48, D49, D51, D53 and D54.
+  - **Start:** `ankimaker web`, at `http://localhost:8765` (`--port` changes it). There is no option for the address: it is
+    always 127.0.0.1. In WSL it opens the Windows browser, after waiting until Windows can reach the address, which took up
+    to 0.7 seconds. A second copy doesn't start.
+  - **Shared code:** the deck-making steps moved from `cli.py` to `making.py`, used by both. The page adds only a watcher
+    that sees the progress and can stop it before the next request.
+  - **Other websites:** every request must name this address (`Host`). Anything under `/api/` must also not come from another site
+    (`Sec-Fetch-Site`, `Origin`), and anything that acts must carry the page's own `Origin` and be JSON. The page can't be
+    shown in a frame, or load anything from elsewhere.
+  - **Check:** `planning.py` reads the caches and sends, records and writes nothing. It works out the most the deck could use,
+    counting every possible reading, retries, and 120 characters for each sentence not written yet. Those numbers become the
+    deck's own caps, shared by every try from the same Check. The time is a guess from the rate limit and 15 seconds per AI call.
+  - **Text limit:** 3,000 characters, about two pages. Longer text is refused, never cut.
+  - **Sound at the top of the page:** opening the page asks Azure for its list of voices, which is free, at most every five minutes.
+  - **What is kept:** the last deck, its text and its state, in `~/.local/state/ankimaker/web`. An older deck is deleted when a
+    new one is finished. If the app stops halfway, the page says so next time; it doesn't carry on by itself.
+  - **Messages:** a fixed list in `web/messages.py`. The technical reason goes to the terminal, with keys taken out.
+  - **Missing sound:** offered only after sound failed or can't fit, with a warning, a tick box and a second button. The
+    server accepts only a real `true`.
+  - **New packages:** `fastapi` and `uvicorn`.
+- **Why:** A browser will send requests to this computer for any website that asks, so listening on 127.0.0.1 alone doesn't stop
+  another site spending the month's allowance. Percentages are shown instead of dollars and characters, as the learner has no
+  use for either.
+- **Known gaps:** Any program on this computer can use the page; only a password would stop that (part 5). Clearing one deck in one
+  tab clears it in the others. The downloaded file can't be fetched again after "Make another deck".
+- **Alternatives:** A secret in the page's address (it would have to be typed or bookmarked, and the checks above already stop other
+  sites). Starting an unfinished deck again by itself (it could spend without anyone asking). WebSockets for the progress
+  (asking once a second is simpler, and recovers by itself).

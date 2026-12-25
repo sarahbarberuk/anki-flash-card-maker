@@ -48,6 +48,8 @@ class CallBudget:
 
     max_calls: int
     used: int = 0
+    # How to wait before trying again; None is `time.sleep`.
+    pause: Callable[[float], None] | None = None
 
     def take(self) -> bool:
         if self.used >= self.max_calls:
@@ -167,7 +169,7 @@ def _complete(
             if not budget.take():
                 raise
             outcome.calls += 1
-            time.sleep(max(wait, min(err.retry_after or 0, MAX_WAIT_SECONDS)))
+            (budget.pause or time.sleep)(max(wait, min(err.retry_after or 0, MAX_WAIT_SECONDS)))
     return backend.complete(task.system, payload, task.schema)
 
 

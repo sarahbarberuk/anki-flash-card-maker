@@ -82,6 +82,12 @@ def _tokens(response: Any) -> tuple[int, int] | None:
     return usage.input_tokens + written + read, usage.output_tokens
 
 
+def most_cost(model: str, system: str, payload: str, schema: type[BaseModel]) -> int:
+    """The most one call could cost, in millionths of a dollar. A token is at least one byte."""
+    text = system + payload + json.dumps(schema.model_json_schema())
+    return cost(model, len(text.encode()) + OVERHEAD_TOKENS, MAX_TOKENS)
+
+
 class AnthropicBackend:
     """Claude Haiku through `messages.parse` with structured output."""
 
@@ -104,10 +110,8 @@ class AnthropicBackend:
     def complete(self, system: str, payload: str, schema: type[T]) -> T:
         client = self._get_client()
         ledger = UsageLedger()
-        # A token is at least one byte. A failed call keeps this full amount.
-        text = system + payload + json.dumps(schema.model_json_schema())
-        most = cost(self.model, len(text.encode()) + OVERHEAD_TOKENS, MAX_TOKENS)
-        entry = ledger.reserve("anthropic", most)
+        # A failed call keeps this full amount.
+        entry = ledger.reserve("anthropic", most_cost(self.model, system, payload, schema))
         try:
             response = client.messages.parse(
                 model=self.model,

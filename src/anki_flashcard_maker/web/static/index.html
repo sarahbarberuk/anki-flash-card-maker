@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Russian flashcards</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <p class="name"><img src="/icon.svg" alt="" width="28" height="28">Russian flashcards</p>
+  <p class="today" id="today"></p>
+</header>
+
+<main>
+  <ol class="steps" id="steps" aria-label="Steps">
+    <li>Paste</li><li>Check</li><li>Make</li><li>Download</li>
+  </ol>
+
+  <noscript><p class="note warning">This page needs JavaScript. Turn it on in your browser, then open the page again.</p></noscript>
+
+  <div class="note warning" id="offline" role="alert" hidden>
+    <strong>The app isn't answering.</strong>
+    <span>It may have been closed. Start it again on the computer, and this page will carry on by itself.</span>
+  </div>
+
+  <section id="loading"><p class="lead">Opening…</p></section>
+
+  <section id="paste" hidden>
+    <h1 tabindex="-1">Paste some Russian</h1>
+    <p class="lead">You'll get a flashcard for each new word, with a sentence and sound.</p>
+    <div class="note problem" id="text-problem" role="alert" hidden><strong></strong><span></span></div>
+    <form id="text-form" novalidate>
+      <label for="text">Your Russian text</label>
+      <textarea id="text" lang="ru" rows="8" spellcheck="false" autocomplete="off"></textarea>
+      <p class="count" id="count" aria-live="polite"></p>
+      <label for="name">Name for the deck</label>
+      <input id="name" type="text" value="Russian" maxlength="100" autocomplete="off">
+      <p class="hint">Cards with the same name go together in Anki.</p>
+      <button class="main" type="submit">Check the text</button>
+      <p class="hint center">Checking is free. Nothing is made yet.</p>
+    </form>
+  </section>
+
+  <section id="checked" hidden>
+    <h1 tabindex="-1" id="checked-title"></h1>
+    <p class="lead" id="checked-lead"></p>
+    <dl class="facts">
+      <div><dt>Time to make it</dt><dd id="fact-time"></dd></div>
+      <div><dt>This month's limit</dt><dd id="fact-left"></dd></div>
+      <div><dt>This deck uses</dt><dd id="fact-most"></dd></div>
+    </dl>
+    <p class="hint" id="fact-note"></p>
+    <div class="note warning" id="fit-note" hidden></div>
+    <div id="checked-choice"></div>
+    <div class="buttons" id="checked-buttons">
+      <button class="main" type="button" id="make">Make the deck</button>
+      <button class="other" type="button" data-to-text>Change the text</button>
+    </div>
+    <h2>The cards</h2>
+    <p class="hint" id="undecided" hidden></p>
+    <ul class="words" id="words"></ul>
+    <button class="other small" type="button" id="more" hidden></button>
+    <div id="not-found" hidden>
+      <h2>No card for these</h2>
+      <p class="hint">They aren't in the dictionary.</p>
+      <p lang="ru" class="russian" id="not-found-words"></p>
+    </div>
+  </section>
+
+  <section id="making" hidden>
+    <h1 tabindex="-1">Making your deck</h1>
+    <p class="lead" id="stage"></p>
+    <progress id="progress" aria-labelledby="stage"></progress>
+    <p class="hint" id="time-left"></p>
+    <div class="note">You can close this page. The deck carries on being made, and you'll see it here when you come back. Just leave the computer on.</div>
+    <button class="other" type="button" id="cancel">Cancel</button>
+    <p class="hint center">What's finished is kept if you cancel.</p>
+  </section>
+
+  <section id="done" hidden>
+    <h1 tabindex="-1">Your deck is ready</h1>
+    <p class="lead" id="done-lead"></p>
+    <a class="button main" id="download" download>Download the deck</a>
+    <h2>Then add it to Anki</h2>
+    <ol class="how">
+      <li>Open the file you downloaded. Anki opens.</li>
+      <li>Press <b>Import</b>.</li>
+    </ol>
+    <p class="hint">Cards you already have are updated, and you keep your progress.</p>
+    <div id="summary"></div>
+    <button class="other" type="button" data-clear>Make another deck</button>
+  </section>
+
+  <section id="problem" hidden>
+    <h1 tabindex="-1" id="problem-title"></h1>
+    <p class="lead" id="problem-text"></p>
+    <div class="buttons">
+      <button class="main" type="button" id="again">Try again</button>
+      <button class="other" type="button" data-to-text>Change the text</button>
+    </div>
+    <div id="problem-choice"></div>
+  </section>
+</main>
+
+<template id="without-sound">
+  <div class="choice">
+    <h2>Make it without the missing sound?</h2>
+    <p><strong>This can remove sound you already have.</strong> If any of these words are already in Anki, adding this deck replaces their cards, and the sound on them goes.</p>
+    <label class="tick"><input type="checkbox"><span>I understand. Make it without the missing sound.</span></label>
+    <button class="other" type="button" disabled>Make it without the missing sound</button>
+  </div>
+</template>
+
+<p class="spoken" id="spoken" role="status" aria-live="polite"></p>
+<script src="/app.js"></script>
+</body>
+</html>
