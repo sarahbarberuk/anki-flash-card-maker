@@ -226,6 +226,22 @@ def test_bad_cached_file_is_made_again(tmp_path: Path, cached: bytes) -> None:
     assert path.read_bytes() == silent_mp3(clip.ssml)
 
 
+def test_a_clip_cut_short_while_saving_never_gets_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.write_bytes
+
+    def full(self: Path, data: bytes) -> int:
+        real(self, data[: len(data) // 2])
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    clip = Clip(VOICE, "дом")
+    with pytest.raises(OSError):
+        AudioCache(tmp_path).put(clip, silent_mp3("x"))
+    assert not (tmp_path / file_name(clip)).exists()
+
+
 @pytest.mark.parametrize("audio", [FRAME * 2, silent_mp3("x"), FRAME * 9 + b"TAG" + bytes(125)])
 def test_good_cached_file_is_reused(tmp_path: Path, audio: bytes) -> None:
     clip = Clip(VOICE, "дом")

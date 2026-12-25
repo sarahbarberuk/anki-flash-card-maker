@@ -7,8 +7,11 @@ from typing import Any
 
 import anthropic
 import pytest
+from fake_world import World
 
 from anki_flashcard_maker import usage
+from anki_flashcard_maker.audio import client
+from anki_flashcard_maker.audio.synth import Pacer
 from anki_flashcard_maker.lemmatize import Lemmatizer
 from anki_flashcard_maker.wiktionary.load import build_db
 
@@ -84,3 +87,14 @@ def own_usage_record(
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setattr(usage, "USAGE_PATH", home / "state" / "usage.sqlite")
     monkeypatch.setattr(usage, "SETTINGS_PATH", home / "settings.toml")
+
+
+@pytest.fixture
+def world(tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    """The real AzureBackend over a fake network, a fake AI, and an existing out.apkg."""
+    world = World(tmp_path, db_path)
+    monkeypatch.setenv("AZURE_SPEECH_KEY", "k")
+    monkeypatch.setenv("AZURE_SPEECH_REGION", "westeurope")
+    monkeypatch.setattr(client, "_open", world.open)
+    monkeypatch.setattr(Pacer, "pause", lambda self, seconds: None)
+    return world

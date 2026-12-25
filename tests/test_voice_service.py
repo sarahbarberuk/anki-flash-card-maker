@@ -111,6 +111,22 @@ def test_clips_from_different_services_are_never_mixed_up(tmp_path: Path, db_pat
         assert media.items() <= seen.items()
 
 
+@pytest.mark.parametrize("service", ["azure", "other-v1", "silero-v5"])
+def test_every_service_has_the_voice_in_its_clip_names(service: str) -> None:
+    """Or a new voice would be given the old one's clips."""
+    clips = [Clip(voice, body, service) for voice in ("anna", "boris") for body in ("дом", "кот")]
+    assert len({file_name(clip) for clip in clips}) == 4
+
+
+def test_changing_another_services_voice_makes_new_clips(tmp_path: Path, db_path: Path) -> None:
+    anna, boris = OtherVoice(), OtherVoice()
+    assert _deck(tmp_path, db_path, anna, "--voice", "anna") == 0
+    assert _deck(tmp_path, db_path, boris, "--voice", "boris") == 0
+    assert len(boris.sent) == len(anna.sent) > 0
+    _, media = _read(tmp_path)
+    assert media and all("other-v1|boris|" in made_from for made_from in media.values())
+
+
 def test_a_clip_is_never_sent_to_another_service(tmp_path: Path) -> None:
     """Such as a new service that forgets to put its name on its clips."""
     other = OtherVoice()

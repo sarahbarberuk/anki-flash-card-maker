@@ -57,7 +57,7 @@ class AIBackend(Protocol):
 
 class CheckFirst:
     """An AI backend that runs `check` before its first request. If that raises, nothing is
-    sent. A run that finds everything in the cache never checks."""
+    sent. If everything is found in the cache, it never checks."""
 
     def __init__(self, backend: AIBackend, check: Callable[[], None]) -> None:
         self.model = backend.model

@@ -69,6 +69,8 @@ class BatchOutcome:
     calls: int = 0
     capped: list[int] = field(default_factory=list)
     failed: dict[int, str] = field(default_factory=dict)
+    # Why a call gave nothing, if some items were never answered because of it.
+    call_error: str | None = None
 
 
 def build_payload(items: Sequence[JSON]) -> str:
@@ -117,6 +119,7 @@ def run_batched(
     keys, indexes = _unique_misses(task, backend.model, items, cache, outcome)
     item_for = {k: items[idx[0]] for k, idx in indexes.items()}
     reasons: dict[str, str] = {}
+    call_errors: dict[str, str] = {}
     capped: list[str] = []
     pending = keys
     for _attempt in range(task.retries + 1):
@@ -130,9 +133,18 @@ def run_batched(
                     capped.extend(rest)
                 break
             outcome.calls += 1
-            retry.extend(
-                _call(task, backend, cache, budget, chunk, item_for, outcome, indexes, reasons)
-            )
+            try:
+                retry.extend(
+                    _call(task, backend, cache, budget, chunk, item_for, outcome, indexes, reasons)
+                )
+            except AIBatchFailed as err:
+                for key in chunk:
+                    reasons[key] = f"API call failed ({err})"
+                    call_errors[key] = str(err)
+                retry.extend(chunk)
+            else:
+                for key in chunk:
+                    call_errors.pop(key, None)
         pending = retry
     for key in capped:
         reasons.pop(key, None)
@@ -140,6 +152,7 @@ def run_batched(
     for key, reason in reasons.items():
         for i in indexes[key]:
             outcome.failed[i] = reason
+    outcome.call_error = next(iter(call_errors.values()), None)
     return outcome
 
 
@@ -169,15 +182,10 @@ def _call(
     indexes: dict[str, list[int]],
     reasons: dict[str, str],
 ) -> list[str]:
-    """Make one call for `chunk`; store valid results. Returns the keys that failed."""
+    """Make one call for `chunk`; store valid results. Returns the keys with no valid result."""
     by_id = {str(n): key for n, key in enumerate(chunk, start=1)}
     payload = build_payload([item_for[k] for k in chunk])
-    try:
-        response = _complete(task, backend, budget, payload, outcome)
-    except AIBatchFailed as err:
-        for key in chunk:
-            reasons[key] = f"API call failed ({err})"
-        return list(chunk)
+    response = _complete(task, backend, budget, payload, outcome)
     raw: dict[str, JSON] = {}
     for result in response.model_dump().get("results", []):
         rid = str(result.pop("id", ""))

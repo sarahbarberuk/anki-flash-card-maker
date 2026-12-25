@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import sqlite3
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from anki_flashcard_maker.ai.batch import CallBudget
 from anki_flashcard_maker.ai.cache import DEFAULT_CACHE_PATH, AICache
-from anki_flashcard_maker.ai.client import (
-    AIBackend,
-    AICredentialsError,
-    AnthropicBackend,
-    CheckFirst,
+from anki_flashcard_maker.ai.client import AIBackend, AICredentialsError, AnthropicBackend
+from anki_flashcard_maker.ai.deck import (
+    AIReport,
+    AIStopped,
+    FilterFlags,
+    dry_run_text,
+    make_notes_with_ai,
 )
-from anki_flashcard_maker.ai.deck import AIReport, FilterFlags, dry_run_text, make_notes_with_ai
 from anki_flashcard_maker.apkg import write_apkg
 from anki_flashcard_maker.audio.cache import DEFAULT_AUDIO_DIR, AudioCache
 from anki_flashcard_maker.audio.client import (
@@ -42,6 +44,12 @@ from anki_flashcard_maker.audio.voice import (
     TTSRequestFailed,
     TTSVoiceRejected,
     VoiceService,
+)
+from anki_flashcard_maker.folders import (
+    FolderError,
+    require_deck,
+    require_file,
+    require_folder,
 )
 from anki_flashcard_maker.lemmatize import Lemmatizer
 from anki_flashcard_maker.notes import NoteData, build_notes, lang_name
@@ -150,24 +158,21 @@ def _report_ai(report: AIReport, budget: CallBudget) -> None:
             "and use the top reading (tagged ambiguous)",
             file=sys.stderr,
         )
-    if report.resolve_capped:
-        print(
-            f"--max-api-calls reached: {report.resolve_capped} ambiguous occurrence(s) "
-            "use the top reading (tagged ambiguous)",
-            file=sys.stderr,
-        )
-    if report.examples_rejected:
-        listed = ", ".join(f"{lemma} ({reason})" for lemma, reason in report.examples_rejected)
-        print(
-            f"No example for {len(report.examples_rejected)} word(s): {listed}",
-            file=sys.stderr,
-        )
-    if report.examples_capped:
-        print(
-            f"--max-api-calls reached: no example for {len(report.examples_capped)} word(s): "
-            + ", ".join(report.examples_capped),
-            file=sys.stderr,
-        )
+
+
+def _listed(left_out: Sequence[tuple[str, str]]) -> str:
+    return ", ".join(f"{lemma} ({reason})" for lemma, reason in left_out)
+
+
+_NO_AI_WARNING = (
+    "importing this deck removes existing sentences and their sound from those notes if they are "
+    "already in Anki."
+)
+_WITHOUT_SENTENCES = (
+    "No deck was written, and any existing file was left alone. Finished sentences are kept, so "
+    "you can run it again. --no-ai makes a deck with no sentences, but importing that removes "
+    "existing sentences and their sound from those notes if they are already in Anki."
+)
 
 
 class NoAudioError(Exception):
@@ -194,9 +199,38 @@ class _Sound:
         self.voice = service.choose_voice(args.voice)
         self._args = args
         self._unavailable: str | None = None
+        self._checked = False
 
-    def check(self) -> None:
-        """Called before the AI is paid. Raises NoAudioError if there would be no deck."""
+    def check(self, notes: Sequence[NoteData]) -> None:
+        """Called before each time the AI is paid, with the notes known so far. Raises NoAudioError
+        if there would be no deck."""
+        if not self._args.allow_missing_sound:
+            self._require_room(notes)
+        if not self._checked:
+            self._check_service()
+            self._checked = True
+
+    def _require_room(self, notes: Sequence[NoteData]) -> None:
+        """The words alone must fit. The sentences aren't written yet, so they can't be counted."""
+        plan = plan_audio(notes, self.service, self.voice)
+        words = [clip for note in plan.notes for clip in note.words]
+        missing = missing_clips(words, AudioCache(Path(self._args.audio_cache)))
+        chars = sum(clip.chars for clip in missing)
+        if chars > self._args.max_tts_chars:
+            room = f"--max-tts-chars allows {self._args.max_tts_chars}"
+            raise self._no_room(chars, room)
+        billed = sum(self.service.billable(self.service.request(clip)) for clip in missing)
+        left = self.service.left_this_month()
+        if left is not None and billed > left:
+            raise self._no_room(billed, f"this month's limit has {left} left")
+
+    def _no_room(self, chars: int, room: str) -> NoAudioError:
+        return NoAudioError(
+            f"the words alone need {chars} characters of sound, but {room}, so it stopped before "
+            f"paying the AI for sentences. {_WITHOUT_SOUND}"
+        )
+
+    def _check_service(self) -> None:
         try:
             self.service.check(self.voice)
         except TTSVoiceRejected as err:
@@ -284,6 +318,15 @@ def _cmd_deck(
         return 1
     if not (args.no_ai and args.no_audio) and _print_spending(limits_text):
         return 1
+    if not args.dry_run:
+        try:
+            require_deck(Path(args.out))
+            if not args.no_ai:
+                require_file(Path(args.ai_cache), "keeping the sentences")
+            if sound is not None:
+                require_folder(Path(args.audio_cache), "keeping the sound")
+        except FolderError as err:
+            return _folder_error(err)
     text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
     lemmatizer = Lemmatizer()
     lemmas = extract_lemmas(
@@ -291,8 +334,6 @@ def _cmd_deck(
     )
     flags = FilterFlags(keep_stopwords=args.keep_stopwords, keep_names=args.keep_names)
     backend = ai_backend or AnthropicBackend()
-    if sound is not None:
-        backend = CheckFirst(backend, sound.check)
     budget = CallBudget(args.max_api_calls)
     report: AIReport | None = None
     notes: list[NoteData]
@@ -315,10 +356,20 @@ def _cmd_deck(
             else:
                 with AICache(Path(args.ai_cache)) as cache:
                     notes, skipped, report = make_notes_with_ai(
-                        lemmas, db, backend, cache, budget, lemmatizer, flags
+                        lemmas,
+                        db,
+                        backend,
+                        cache,
+                        budget,
+                        lemmatizer,
+                        flags,
+                        before_paying=None if sound is None else sound.check,
                     )
     except (FileNotFoundError, OutdatedDatabaseError) as err:
         print(f"error: {err}", file=sys.stderr)
+        return 1
+    except AIStopped as err:
+        print(f"error: {err}. {_WITHOUT_SENTENCES}", file=sys.stderr)
         return 1
     except (AICredentialsError, NoAudioError, SpendingError) as err:
         print(f"error: {err}", file=sys.stderr)
@@ -344,11 +395,20 @@ def _cmd_deck(
             f"Skipped {len(skipped)} words with no Wiktionary entry: {', '.join(skipped)}",
             file=sys.stderr,
         )
+    if not notes and report is not None and report.left_out:
+        print(
+            f"error: the AI gave no valid sentence for any word: {_listed(report.left_out)}. "
+            f"{_WITHOUT_SENTENCES}",
+            file=sys.stderr,
+        )
+        return 1
     if not notes:
         print("error: no notes to write", file=sys.stderr)
         return 1
     media: list[Path] = []
     audio: tuple[SynthOutcome, CharBudget] | None = None
+    if args.no_ai:
+        print(f"No sentences (--no-ai): {_NO_AI_WARNING}", file=sys.stderr)
     if sound is None:
         print(f"No audio (--no-audio). {_BLANK_AUDIO_WARNING}", file=sys.stderr)
     else:
@@ -358,7 +418,15 @@ def _cmd_deck(
             print(f"error: {err}", file=sys.stderr)
             return 1
         audio = outcome, chars
-    count = write_apkg(notes, Path(args.out), args.deck_name, media, autoplay=args.autoplay)
+    try:
+        count = write_apkg(notes, Path(args.out), args.deck_name, media, autoplay=args.autoplay)
+    except (OSError, sqlite3.Error) as err:  # genanki puts the deck together in a database
+        print(
+            f"error: the deck couldn't be saved to {args.out} ({err}). Any existing file was left "
+            "alone. Finished sentences and clips are kept, so you can run it again",
+            file=sys.stderr,
+        )
+        return 1
     ambiguous = sum(n.ambiguous for n in notes)
     resolved = sum(n.ai_resolved for n in notes)
     examples = sum(n.example is not None for n in notes)
@@ -373,7 +441,19 @@ def _cmd_deck(
         _report_synth(*audio)
     if report is not None or audio is not None:
         _print_spending(usage_text)
+    if report is not None and report.left_out:  # last, so that it isn't missed
+        print(
+            f"Left out of the deck, because the AI gave no valid sentence: "
+            f"{_listed(report.left_out)}. If they are already in Anki, those cards aren't changed. "
+            "Run it again to ask for them again.",
+            file=sys.stderr,
+        )
     return 0
+
+
+def _folder_error(err: FolderError) -> int:
+    print(f"error: {err}. Nothing was sent or written.", file=sys.stderr)
+    return 1
 
 
 def _print_spending(text: Callable[[], str]) -> int:
@@ -467,6 +547,11 @@ def _cmd_audio_sample(args: argparse.Namespace, tts_backend: VoiceService | None
             f"{sum(c.chars for c in missing)} character(s) of {args.max_tts_chars} allowed"
         )
         return 0
+    try:
+        require_folder(Path(args.audio_cache), "keeping the sound")
+        require_folder(Path(args.out), "the samples")
+    except FolderError as err:
+        return _folder_error(err)
     budget = CharBudget(args.max_tts_chars)
     service = tts_backend or AzureBackend()
     try:
@@ -531,7 +616,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-ai",
         action="store_true",
-        help="no AI: ambiguous words take the top reading and cards get no example sentence",
+        help="no AI: ambiguous words take the top reading and cards get no example sentence. "
+        "Importing the deck removes existing sentences and their sound from those notes if they "
+        "are already in Anki",
     )
     p.add_argument(
         "--dry-run",

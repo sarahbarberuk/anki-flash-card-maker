@@ -195,6 +195,10 @@ class UsageLedger:
         with _open(write=False) as con:
             return self._used(con, service, f"{self._this_month(con):%Y-%m}")
 
+    def left(self, service: Service) -> int:
+        """What this month's limit still allows."""
+        return max(0, load_limits().of(service) - self.used(service))
+
     def require(self, service: Service, amount: int) -> None:
         """Raise SpendingError if `reserve` would refuse this amount now. Records nothing."""
         limit = load_limits().of(service)

@@ -362,6 +362,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   remember the flag). Silently falling back when there is no key (hides a setup mistake).
 
 ## D32. Ambiguous words are resolved by the AI per occurrence
+- **Status:** D58: if the AI fails or the call cap is reached there is no deck, so only `--no-ai` and an invalid answer fall back.
 - **Date:** 2026-12-23
 - **Decision:** Supersedes D24. Each distinct (word, sentence) occurrence of an ambiguous word is
   one item: the word, its sentence, and each distinct lemma option with its part of speech and
@@ -385,6 +386,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   check). Trying the next option when the chosen one has no Wiktionary entry (still D26: listed).
 
 ## D33. Every example sentence is AI-written
+- **Status:** D58: a note still without a sentence is left out of the deck.
 - **Date:** 2026-12-23
 - **Decision:** Supersedes D29 and D21. At the learner's request every card's example sentence
   and its English translation are written by the AI; Wiktionary examples are not used on cards
@@ -414,7 +416,7 @@ Newest entries go at the bottom. A decision that changes later is marked superse
   fixed). A random form per run (changes cache keys, so re-runs would pay again).
 
 ## D34. Cost controls: batching, a per-item cache, a call cap and a dry run
-- **Status:** D55 adds a monthly limit and makes the call cap count every request, the library's retries included.
+- **Status:** D55 adds a monthly limit and makes the call cap count every request, the library's retries included. D58: past the call cap there is no deck, instead of a fallback.
 - **Date:** 2026-12-23
 - **Decision:** Each task sends its items as one JSON list with short ids, up to 50 items per
   call, and matches results back by id. Results are cached per item in SQLite
@@ -746,6 +748,7 @@ part builds it; until that part is merged, the behaviour is planned, not present
   known before the call, or when it fails).
 
 ## D57. The voice layer, and no deck with missing sound
+- **Status:** D58 closes the gap about cards with no sentence, and stops before the AI if the words alone can't fit.
 - **Date:** 2026-12-25
 - **Decision:** Builds D51 and D52 (part 3 of phase 5).
   - **A voice service** is a subclass of `VoiceService` (`audio/voice.py`). It turns a word (stressed spelling and IPA) or a
@@ -766,3 +769,29 @@ part builds it; until that part is merged, the behaviour is planned, not present
 - **Not changed:** `audio-sample` compares three kinds of Azure request, so it is still only for Azure.
 - **Alternatives:** Checking at the start of every run (sends a request when nothing is needed). Making one real clip as the
   check (costs characters). Leaving each service to count its own requests (easy to forget).
+
+## D58. No deck with missing sentences, and saving can't damage a deck
+- **Date:** 2026-12-25
+- **Decision:** After the review of PR #12. Changes D32, D33, D34 and D57.
+  - **The AI fails, or a limit or the call cap stops it:** `deck` exits 1 and leaves an existing file alone, whether it was
+    choosing readings or writing sentences. Finished results stay cached, so running it again continues. A reply that can't
+    be used at all (refused, cut off, malformed) counts as a failure, after the retry sentences get.
+  - **The AI answers, but gives no valid sentence for a word, twice:** the word is left out of the deck and listed as the last
+    line, so importing can't change its card. If no word is left, there is no deck. An invalid *reading* still takes the
+    likeliest one (D32): that card is complete.
+  - **`--no-ai`** still works, and warns that importing removes existing sentences and their sound.
+  - **Room for the words:** before each step that pays the AI, the word clips not made yet must fit within
+    `--max-tts-chars` and what is left of the month. Not with `--allow-missing-sound`.
+  - **Folders:** before anything is sent, the folders for the deck, the sound and the sentences are tried with a temporary
+    file. Folders are not created by the check, and a deck folder that doesn't exist is an error, as it may be mistyped.
+    `audio-sample` checks its two folders as well.
+  - **Saving:** the deck is written under a temporary name in the same folder, then swapped in with one rename.
+- **Why:** An import replaces every field. With the AI down, a deck was written with no sentences at all, and importing it
+  removed them, and their sound, from cards already in Anki. genanki writes straight over the old file, so a full disk or
+  Ctrl-C destroyed it.
+- **Known gaps:** Words whose reading the AI still has to choose are counted only once it has chosen, so that step can be paid for
+  before the words turn out not to fit. The sentences' own sound can't be counted before they are written. The usage
+  record's folder isn't in the check: if it can't be written to, `reserve` already stops everything (D55).
+- **Alternatives:** Writing the card without its sentence and warning (the import still removes the old one). Leaving out only the
+  words an outage affected (a partial deck, easily taken for a complete one). An `--allow-missing-sentences` option (nobody
+  needs it; `--no-ai` exists).

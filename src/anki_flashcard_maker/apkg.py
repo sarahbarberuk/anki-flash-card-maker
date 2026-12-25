@@ -6,6 +6,8 @@ This is the only module that touches genanki, which has no type hints.
 from __future__ import annotations
 
 import hashlib
+import os
+import uuid
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -204,7 +206,7 @@ def write_apkg(
     autoplay: bool = False,
 ) -> int:
     """Write the notes and their audio files (`media`) to `path` as one deck. Returns the
-    number of notes written."""
+    number of notes written. If anything fails, a deck already at `path` is unchanged (D58)."""
     deck = genanki.Deck(deck_id(deck_name), deck_name)
     for note in notes:
         fields = render_fields(note, autoplay=autoplay)
@@ -216,5 +218,14 @@ def write_apkg(
                 guid=note_guid(note.lemma),
             )
         )
-    genanki.Package(deck, media_files=[str(p) for p in media]).write_to_file(str(path))
+    target = path.resolve()  # so that a link to a deck stays a link
+    # In the same folder: a move from another disk is a copy, which can stop halfway.
+    part = target.with_name(f".ankimaker-{uuid.uuid4().hex}.part")
+    try:
+        genanki.Package(deck, media_files=[str(p) for p in media]).write_to_file(str(part))
+        with part.open("rb+") as file:
+            os.fsync(file.fileno())
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
     return len(deck.notes)

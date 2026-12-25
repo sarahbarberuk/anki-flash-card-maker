@@ -1,17 +1,18 @@
 """The AI steps of `ankimaker deck`: resolve ambiguous words, then write example sentences.
 
 Resolution runs first because it decides which notes exist. Both steps share one
-`CallBudget` (--max-api-calls) and one cache (docs/decisions.md D32–D34).
+`CallBudget` (--max-api-calls) and one cache (docs/decisions.md D32–D34). If the AI fails or the
+cap stops it there are no notes at all, and a word it gives no valid sentence is left out (D58).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from anki_flashcard_maker.ai.batch import CallBudget, plan_payloads, run_batched
-from anki_flashcard_maker.ai.cache import AICache, cache_key
-from anki_flashcard_maker.ai.client import AIBackend
+from anki_flashcard_maker.ai.batch import BatchOutcome, CallBudget, plan_payloads, run_batched
+from anki_flashcard_maker.ai.cache import JSON, AICache, cache_key
+from anki_flashcard_maker.ai.client import AIBackend, CheckFirst
 from anki_flashcard_maker.ai.examples import (
     example_item,
     example_items,
@@ -27,6 +28,10 @@ from anki_flashcard_maker.resolution import OccurrenceKey, resolve_occurrences
 from anki_flashcard_maker.wiktionary.lookup import WiktionaryDB
 
 
+class AIStopped(Exception):
+    """The AI failed or the call cap was reached, so there should be no deck (D58)."""
+
+
 @dataclass(slots=True)
 class AIReport:
     calls: int = 0
@@ -34,17 +39,36 @@ class AIReport:
     resolve_items: int = 0
     resolved_by_ai: int = 0
     resolve_failed: int = 0
-    resolve_capped: int = 0
     examples_added: int = 0
-    # (lemma, reason) for notes whose sentence was rejected twice or whose call failed.
-    examples_rejected: list[tuple[str, str]] = field(default_factory=list)
-    examples_capped: list[str] = field(default_factory=list)
+    # (lemma, reason) for words left out because the AI gave no valid sentence, twice.
+    left_out: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
 class FilterFlags:
     keep_stopwords: bool = False
     keep_names: bool = False
+
+
+def _require_finished(outcome: BatchOutcome, budget: CallBudget, what: str) -> None:
+    if outcome.call_error is not None:
+        raise AIStopped(f"the AI isn't working ({outcome.call_error})")
+    if outcome.capped:
+        raise AIStopped(
+            f"--max-api-calls {budget.max_calls} was reached with {len(outcome.capped)} {what} "
+            "still to do"
+        )
+
+
+def _cached_choices(
+    keyed: Sequence[tuple[OccurrenceKey, JSON]], cache: AICache, model: str
+) -> dict[OccurrenceKey, str]:
+    choices: dict[OccurrenceKey, str] = {}
+    for key, item in keyed:
+        hit = cache.get(cache_key(RESOLVE_TASK.name, RESOLVE_TASK.prompt_version, model, item))
+        if hit is not None:
+            choices[key] = str(hit["lemma"])
+    return choices
 
 
 def make_notes_with_ai(
@@ -55,11 +79,41 @@ def make_notes_with_ai(
     budget: CallBudget,
     lemmatizer: Lemmatizer,
     flags: FilterFlags,
+    before_paying: Callable[[Sequence[NoteData]], None] | None = None,
 ) -> tuple[list[NoteData], list[str], AIReport]:
-    report = AIReport()
+    """The notes, each with its sentence, and the words with no Wiktionary entry. Raises AIStopped
+    if the AI can't finish.
 
+    `before_paying` is called before each step that sends anything, with the notes certain by then
+    (before the readings are chosen, that leaves out words that need one). If it raises, that step
+    sends nothing."""
+    report = AIReport()
     keyed = resolution_items(lemmas, db)
-    outcome = run_batched(RESOLVE_TASK, [item for _, item in keyed], backend, cache, budget)
+
+    def build(
+        choices: Mapping[OccurrenceKey, str], *, only_certain: bool = False
+    ) -> tuple[list[NoteData], list[str]]:
+        resolved = resolve_occurrences(lemmas, choices)
+        return build_notes(
+            [r for r in resolved if r.how != "top"] if only_certain else resolved,
+            db,
+            keep_stopwords=flags.keep_stopwords,
+            keep_names=flags.keep_names,
+        )
+
+    def checked(certain: Callable[[], Sequence[NoteData]]) -> AIBackend:
+        if before_paying is None:
+            return backend
+        return CheckFirst(backend, lambda: before_paying(certain()))
+
+    outcome = run_batched(
+        RESOLVE_TASK,
+        [item for _, item in keyed],
+        checked(lambda: build(_cached_choices(keyed, cache, backend.model), only_certain=True)[0]),
+        cache,
+        budget,
+    )
+    _require_finished(outcome, budget, "ambiguous word(s)")
     choices: dict[OccurrenceKey, str] = {
         keyed[i][0]: str(result["lemma"]) for i, result in outcome.results.items()
     }
@@ -68,25 +122,18 @@ def make_notes_with_ai(
     report.resolve_items = len(keyed)
     report.resolved_by_ai = len(outcome.results)
     report.resolve_failed = len(outcome.failed)
-    report.resolve_capped = len(outcome.capped)
 
-    notes, skipped = build_notes(
-        resolve_occurrences(lemmas, choices),
-        db,
-        keep_stopwords=flags.keep_stopwords,
-        keep_names=flags.keep_names,
-    )
-
+    notes, skipped = build(choices)
     items = example_items(notes)
-    outcome = run_batched(example_task(lemmatizer), items, backend, cache, budget)
+    outcome = run_batched(example_task(lemmatizer), items, checked(lambda: notes), cache, budget)
+    _require_finished(outcome, budget, "example sentence(s)")
     report.calls += outcome.calls
     report.hits += outcome.hits
     for i, result in outcome.results.items():
         notes[i].example = to_card_example(result)
     report.examples_added = len(outcome.results)
-    report.examples_rejected = [(notes[i].lemma, r) for i, r in sorted(outcome.failed.items())]
-    report.examples_capped = [notes[i].lemma for i in sorted(outcome.capped)]
-    return notes, skipped, report
+    report.left_out = [(notes[i].lemma, r) for i, r in sorted(outcome.failed.items())]
+    return [n for n in notes if n.example is not None], skipped, report
 
 
 def dry_run_text(
@@ -104,13 +151,8 @@ def dry_run_text(
     r_hits, r_payloads = plan_payloads(RESOLVE_TASK, model, [it for _, it in keyed], cache)
 
     # Ambiguous words not in the cache are assumed to take the top reading here.
-    choices: dict[OccurrenceKey, str] = {}
-    for key, item in keyed:
-        hit = cache.get(cache_key(RESOLVE_TASK.name, RESOLVE_TASK.prompt_version, model, item))
-        if hit is not None:
-            choices[key] = str(hit["lemma"])
     notes, _ = build_notes(
-        resolve_occurrences(lemmas, choices),
+        resolve_occurrences(lemmas, _cached_choices(keyed, cache, model)),
         db,
         keep_stopwords=flags.keep_stopwords,
         keep_names=flags.keep_names,
@@ -139,6 +181,8 @@ def dry_run_text(
         f"First-attempt calls: {total}, {cap_note} the cap of {max_calls} "
         "(failed example sentences are retried once, which may add calls)."
     )
+    if total > max_calls:
+        lines.append("No deck would be written: raise --max-api-calls, or run it more than once.")
     for title, system, payloads in (
         ("Resolve ambiguous words", RESOLVE_SYSTEM, r_payloads),
         ("Example sentences", EXAMPLE_SYSTEM, e_payloads),

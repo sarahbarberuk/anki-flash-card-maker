@@ -92,6 +92,12 @@ class VoiceService(ABC):
         """The most characters the service could charge for."""
         return len(request)
 
+    def left_this_month(self) -> int | None:
+        """The characters left of the monthly limit; None if nothing is counted."""
+        if self.counts_towards is None:
+            return None
+        return UsageLedger().left(self.counts_towards)
+
     def check(self, voice: str) -> None:
         """Whether sound can be made now. Asked before the AI is paid (D51)."""
         if self.counts_towards is not None:
