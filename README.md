@@ -5,9 +5,8 @@ base form (lemma) with pymorphy3, drops stopwords and people's names, and looks 
 a local SQLite copy of English Wiktionary's Russian entries (stress marks, glosses, aspect
 partners, etymology).
 
-This is phase 4 of 5: the command line tool, the dictionary database, `.apkg` export, AI (Claude
-Haiku) to resolve ambiguous words and write an example sentence for every card, and audio (Azure
-Speech). A web app comes later (see the roadmap in `CLAUDE.md`).
+AI (Claude Haiku) resolves ambiguous words and writes an example sentence for every card, and Azure Speech
+adds the sound. Use it from a web page on your own computer, or from the command line.
 
 ## Run it
 
@@ -64,6 +63,31 @@ they appear in and tagged `ai-resolved-ambiguity`; if the AI is off or gives an 
 pymorphy3's most likely reading and are tagged `ambiguous`, so you can check them in the
 browser. Words with no Wiktionary entry get no card and are listed at the end. Importing again
 updates existing cards instead of duplicating them. `--keep-stopwords` and `--keep-names` work as for `lemmas`.
+
+### The web page
+
+Set up the keys first (see AI setup and Audio below). Then:
+
+```sh
+uv run ankimaker web
+```
+
+It opens in your browser, in Windows if you use WSL. If it doesn't, go to <http://localhost:8765>. Leave the
+terminal open while you use it, and press Ctrl-C there to stop it.
+
+1. Paste a text (up to 3,000 characters) and press **Check the text**. This is free. It shows the cards, how long they take, and
+   the most the deck could use of this month's limits.
+2. Press **Make the deck**. You can close the page: the deck goes on being made, and is there when you come back.
+   **Cancel** keeps what is finished, so next time is quicker.
+3. Download the deck and open it in Anki.
+
+- Only this computer can open the page, and other websites can't use it.
+- A deck without some of its sound is made only if you tick a box to agree, because importing it removes the sound those
+  cards already have.
+- If something goes wrong, the page says what to do and the terminal shows the technical reason, without your keys.
+- Opening the page asks Azure whether sound is working. That is free and uses no characters.
+- The last deck is kept in `~/.local/state/ankimaker/web`. Choose another address with `--port`, or stop it opening a browser with
+  `--no-browser`.
 
 ### Monthly spending limits
 
@@ -167,8 +191,8 @@ vowel: `02-замОк-Dmitry-ipa.mp3`. In a sentence, only words you mark are ch
 A database built before phase 4 has no pronunciations: run `build-db` again.
 
 Tests and checks: `uv run pytest`, `uv run ruff check`, `uv run mypy src`. That skips two sets of tests
-that need large packages: importing into a real Anki collection, and clicking the play buttons in a
-browser. Run everything after changing the card template, the fields or the audio:
+that need large packages: importing into a real Anki collection, and using the cards and the web page in a
+browser. Run everything after changing the page, the card template, the fields or the audio:
 
 ```sh
 uv run --group integration playwright install --only-shell chromium   # once

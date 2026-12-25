@@ -241,8 +241,17 @@ def _month_name(month: str) -> str:
     return f"{calendar.month_name[int(number)]} {year}"
 
 
+def _next_month(now: datetime) -> str:
+    return f"1 {calendar.month_name[now.month % 12 + 1]}"
+
+
+def limits_end() -> str:
+    """The day the count starts again, such as "1 February"."""
+    return _next_month(_now())
+
+
 def _limit_message(service: Service, used: int, limit: int, now: datetime) -> str:
-    until = f"1 {calendar.month_name[now.month % 12 + 1]}"
+    until = _next_month(now)
     if service == "azure":
         what = f"Azure limit of {limit:,} characters has been reached ({used:,} used)"
         kept = "Finished clips are kept. --no-audio makes cards without sound"

@@ -1,11 +1,12 @@
-"""The `ankimaker` command line: lemmas, build-db, lookup, deck and audio-sample."""
+"""The `ankimaker` command line: lemmas, build-db, lookup, deck, audio-sample and web."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import shutil
-import sqlite3
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -17,15 +18,13 @@ from anki_flashcard_maker.ai.deck import (
     AIStopped,
     FilterFlags,
     dry_run_text,
-    make_notes_with_ai,
 )
-from anki_flashcard_maker.apkg import write_apkg
 from anki_flashcard_maker.audio.cache import DEFAULT_AUDIO_DIR, AudioCache
 from anki_flashcard_maker.audio.client import (
     DEFAULT_VOICE,
     AzureBackend,
 )
-from anki_flashcard_maker.audio.deck import attach_audio, audio_dry_run_text, plan_audio
+from anki_flashcard_maker.audio.deck import audio_dry_run_text, plan_audio
 from anki_flashcard_maker.audio.sample import SAMPLE_TEXTS, SAMPLE_VOICES, Sample, plan_samples
 from anki_flashcard_maker.audio.synth import (
     DEFAULT_MAX_TTS_CHARS,
@@ -39,23 +38,38 @@ from anki_flashcard_maker.audio.synth import (
 )
 from anki_flashcard_maker.audio.voice import (
     TTSCredentialsError,
-    TTSRateLimited,
-    TTSRefused,
-    TTSRequestFailed,
-    TTSVoiceRejected,
     VoiceService,
 )
 from anki_flashcard_maker.folders import (
     FolderError,
-    require_deck,
-    require_file,
     require_folder,
 )
 from anki_flashcard_maker.lemmatize import Lemmatizer
-from anki_flashcard_maker.notes import NoteData, build_notes, lang_name
+from anki_flashcard_maker.making import (
+    DEFAULT_MAX_API_CALLS,
+    WITHOUT_SENTENCES,
+    DeckOptions,
+    NoAudioError,
+    NoNotesError,
+    SaveError,
+    Sound,
+    Watcher,
+    check_folders,
+    listed,
+    make_deck,
+)
+from anki_flashcard_maker.notes import build_notes, lang_name
 from anki_flashcard_maker.pipeline import LemmaEntry, extract_lemmas
 from anki_flashcard_maker.resolution import resolve_occurrences
-from anki_flashcard_maker.usage import MonthlyLimitReached, SpendingError, limits_text, usage_text
+from anki_flashcard_maker.usage import SpendingError, limits_text, usage_text
+from anki_flashcard_maker.web.jobs import AlreadyRunning, Workshop
+from anki_flashcard_maker.web.server import (
+    DEFAULT_PORT,
+    create_app,
+    listen,
+    open_browser,
+    server_for,
+)
 from anki_flashcard_maker.wiktionary.load import build_db
 from anki_flashcard_maker.wiktionary.lookup import (
     DEFAULT_DB_PATH,
@@ -143,9 +157,6 @@ def _cmd_lookup(args: argparse.Namespace) -> int:
     return 0
 
 
-DEFAULT_MAX_API_CALLS = 10
-
-
 def _report_ai(report: AIReport, budget: CallBudget) -> None:
     print(
         f"AI: {report.calls} call(s) of {budget.max_calls} allowed, {report.hits} cache hit(s); "
@@ -160,159 +171,45 @@ def _report_ai(report: AIReport, budget: CallBudget) -> None:
         )
 
 
-def _listed(left_out: Sequence[tuple[str, str]]) -> str:
-    return ", ".join(f"{lemma} ({reason})" for lemma, reason in left_out)
+class _Printer(Watcher):
+    """Prints how a deck is going."""
 
+    def __init__(self, service: VoiceService | None) -> None:
+        if service is not None:
+            self._progress = _audio_progress(service)
+            self._wait = _audio_wait(service)
 
-_NO_AI_WARNING = (
-    "importing this deck removes existing sentences and their sound from those notes if they are "
-    "already in Anki."
-)
-_WITHOUT_SENTENCES = (
-    "No deck was written, and any existing file was left alone. Finished sentences are kept, so "
-    "you can run it again. --no-ai makes a deck with no sentences, but importing that removes "
-    "existing sentences and their sound from those notes if they are already in Anki."
-)
+    def notice(self, text: str) -> None:
+        print(text, file=sys.stderr)
 
+    def clip_done(self, done: int, total: int) -> None:
+        self._progress(done, total)
 
-class NoAudioError(Exception):
-    """Some sound can't be made and the user hasn't agreed to go without it, or the voice doesn't
-    exist, so there should be no deck (D44, D51)."""
-
-
-_BLANK_AUDIO_WARNING = (
-    "Importing this deck removes existing sound from those notes if they are already in Anki."
-)
-_WITHOUT_SOUND = (
-    "No deck was written, and any existing file was left alone. Finished clips are kept, so you "
-    "can run it again. To make the deck without the missing sound, add --allow-missing-sound: "
-    "importing that deck removes existing sound from those notes if they are already in Anki. "
-    "--no-audio leaves out all sound."
-)
-
-
-class _Sound:
-    """The voice service for one deck, and whether it is working."""
-
-    def __init__(self, service: VoiceService, args: argparse.Namespace) -> None:
-        self.service = service
-        self.voice = service.choose_voice(args.voice)
-        self._args = args
-        self._unavailable: str | None = None
-        self._checked = False
-
-    def check(self, notes: Sequence[NoteData]) -> None:
-        """Called before each time the AI is paid, with the notes known so far. Raises NoAudioError
-        if there would be no deck."""
-        if not self._args.allow_missing_sound:
-            self._require_room(notes)
-        if not self._checked:
-            self._check_service()
-            self._checked = True
-
-    def _require_room(self, notes: Sequence[NoteData]) -> None:
-        """The words alone must fit. The sentences aren't written yet, so they can't be counted."""
-        plan = plan_audio(notes, self.service, self.voice)
-        words = [clip for note in plan.notes for clip in note.words]
-        missing = missing_clips(words, AudioCache(Path(self._args.audio_cache)))
-        chars = sum(clip.chars for clip in missing)
-        if chars > self._args.max_tts_chars:
-            room = f"--max-tts-chars allows {self._args.max_tts_chars}"
-            raise self._no_room(chars, room)
-        billed = sum(self.service.billable(self.service.request(clip)) for clip in missing)
-        left = self.service.left_this_month()
-        if left is not None and billed > left:
-            raise self._no_room(billed, f"this month's limit has {left} left")
-
-    def _no_room(self, chars: int, room: str) -> NoAudioError:
-        return NoAudioError(
-            f"the words alone need {chars} characters of sound, but {room}, so it stopped before "
-            f"paying the AI for sentences. {_WITHOUT_SOUND}"
-        )
-
-    def _check_service(self) -> None:
-        try:
-            self.service.check(self.voice)
-        except TTSVoiceRejected as err:
-            raise self._wrong_voice(str(err)) from None
-        except (
-            TTSCredentialsError,
-            TTSRateLimited,
-            TTSRefused,
-            TTSRequestFailed,
-            MonthlyLimitReached,
-        ) as err:
-            if not self._args.allow_missing_sound:
-                raise NoAudioError(
-                    f"sound isn't working, so nothing was sent to the AI ({err}). {_WITHOUT_SOUND}"
-                ) from None
-            self._unavailable = str(err)
-            print(f"Sound isn't working, going on without it: {err}", file=sys.stderr)
-
-    def _wrong_voice(self, reason: str) -> NoAudioError:
-        return NoAudioError(f"{reason}: check --voice or AZURE_SPEECH_VOICE. No deck was written.")
-
-    def add_to(self, notes: list[NoteData]) -> tuple[list[Path], SynthOutcome, CharBudget]:
-        """Make or reuse the audio for `notes`; returns the files to pack into the deck."""
-        plan = plan_audio(notes, self.service, self.voice)
-        budget = CharBudget(self._args.max_tts_chars)
-        outcome = synthesize(
-            plan.clips,
-            self.service,
-            AudioCache(Path(self._args.audio_cache)),
-            budget,
-            progress=_audio_progress(self.service),
-            on_wait=_audio_wait(self.service),
-            unavailable=self._unavailable,
-        )
-        if self.voice in outcome.rejected_voices:
-            raise self._wrong_voice(
-                next(r for c, r in outcome.failed.items() if c.voice == self.voice)
-            )
-        media, incomplete = attach_audio(notes, plan, outcome)
-        if plan.unverified_stress:
-            print(
-                "No usable Wiktionary IPA, so the voice chose the stress: "
-                + ", ".join(plan.unverified_stress),
-                file=sys.stderr,
-            )
-        if outcome.capped:
-            print(
-                f"--max-tts-chars reached: {len(outcome.capped)} clip(s) not made",
-                file=sys.stderr,
-            )
-        for clip, reason in outcome.failed.items():
-            if reason != outcome.stopped:
-                print(f"Audio failed ({reason}): {clip.body}", file=sys.stderr)
-        if incomplete:
-            print(
-                f"Audio missing on {len(incomplete)} note(s): {', '.join(incomplete)}",
-                file=sys.stderr,
-            )
-            if not self._args.allow_missing_sound:
-                raise NoAudioError(_why_missing(outcome))
-            print(
-                f"{_BLANK_AUDIO_WARNING} Run again to fill the gaps; finished clips are cached.",
-                file=sys.stderr,
-            )
-        return media, outcome, budget
-
-
-def _why_missing(outcome: SynthOutcome) -> str:
-    if outcome.error is not None:
-        return f"{outcome.error}. {_WITHOUT_SOUND}"
-    reasons = list(dict.fromkeys(outcome.failed.values()))
-    if outcome.capped:
-        reasons.append("--max-tts-chars reached")
-    what = "some audio could not be made" if outcome.files else "no audio could be made"
-    return f"{what} ({'; '.join(reasons)}). {_WITHOUT_SOUND}"
+    def waiting(self, seconds: float, asked: float | None) -> None:
+        self._wait(seconds, asked)
 
 
 def _cmd_deck(
     args: argparse.Namespace, ai_backend: AIBackend | None, tts_backend: VoiceService | None
 ) -> int:
+    options = DeckOptions(
+        out=Path(args.out),
+        deck_name=args.deck_name,
+        db=Path(args.db),
+        ai_cache=Path(args.ai_cache),
+        audio_cache=Path(args.audio_cache),
+        flags=FilterFlags(keep_stopwords=args.keep_stopwords, keep_names=args.keep_names),
+        no_ai=args.no_ai,
+        allow_missing_sound=args.allow_missing_sound,
+        autoplay=args.autoplay,
+    )
+    service = None if args.no_audio else tts_backend or AzureBackend()
+    watcher = _Printer(service)
+    chars = CharBudget(args.max_tts_chars)
+    sound: Sound | None = None
     try:
-        sound = None if args.no_audio else _Sound(tts_backend or AzureBackend(), args)
+        if service is not None:
+            sound = Sound(service, options, voice=args.voice, chars=chars, watcher=watcher)
     except ValueError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
@@ -320,135 +217,94 @@ def _cmd_deck(
         return 1
     if not args.dry_run:
         try:
-            require_deck(Path(args.out))
-            if not args.no_ai:
-                require_file(Path(args.ai_cache), "keeping the sentences")
-            if sound is not None:
-                require_folder(Path(args.audio_cache), "keeping the sound")
+            check_folders(options, sound=sound is not None)
         except FolderError as err:
             return _folder_error(err)
     text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
-    lemmatizer = Lemmatizer()
-    lemmas = extract_lemmas(
-        text, lemmatizer, keep_stopwords=args.keep_stopwords, keep_names=args.keep_names
-    )
-    flags = FilterFlags(keep_stopwords=args.keep_stopwords, keep_names=args.keep_names)
-    backend = ai_backend or AnthropicBackend()
-    budget = CallBudget(args.max_api_calls)
-    report: AIReport | None = None
-    notes: list[NoteData]
+    ai = ai_backend or AnthropicBackend()
+    if args.dry_run:
+        return _dry_run(text, options, ai, sound, args.max_api_calls)
+    calls = CallBudget(args.max_api_calls)
     try:
-        with WiktionaryDB(Path(args.db)) as db:
-            if args.no_ai:
-                notes, skipped = build_notes(
+        result = make_deck(text, options, ai=ai, sound=sound, calls=calls, watcher=watcher)
+    except AIStopped as err:
+        print(f"error: {err}. {WITHOUT_SENTENCES}", file=sys.stderr)
+        return 1
+    except (
+        FileNotFoundError,
+        OutdatedDatabaseError,
+        AICredentialsError,
+        NoAudioError,
+        NoNotesError,
+        SaveError,
+        SpendingError,
+    ) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    notes, report = result.notes, result.report
+    ambiguous = sum(n.ambiguous for n in notes)
+    resolved = sum(n.ai_resolved for n in notes)
+    examples = sum(n.example is not None for n in notes)
+    print(
+        f"Wrote {len(notes)} notes to {args.out} ({ambiguous} tagged ambiguous, "
+        f"{resolved} tagged ai-resolved-ambiguity, {examples} with an example sentence)"
+    )
+    if report is not None:
+        _report_ai(report, calls)
+    if sound is not None and result.outcome is not None:
+        print(f"Voice: {sound.voice}; {len(result.media)} audio file(s) in the deck")
+        _report_synth(result.outcome, chars)
+    if report is not None or sound is not None:
+        _print_spending(usage_text)
+    if report is not None and report.left_out:  # last, so that it isn't missed
+        print(
+            f"Left out of the deck, because the AI gave no valid sentence: "
+            f"{listed(report.left_out)}. If they are already in Anki, those cards aren't changed. "
+            "Run it again to ask for them again.",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _dry_run(
+    text: str, options: DeckOptions, ai: AIBackend, sound: Sound | None, max_calls: int
+) -> int:
+    lemmatizer, flags = Lemmatizer(), options.flags
+    lemmas = extract_lemmas(
+        text, lemmatizer, keep_stopwords=flags.keep_stopwords, keep_names=flags.keep_names
+    )
+    try:
+        with WiktionaryDB(options.db) as db:
+            if options.no_ai:
+                notes, _ = build_notes(
                     resolve_occurrences(lemmas),
                     db,
                     keep_stopwords=flags.keep_stopwords,
                     keep_names=flags.keep_names,
                 )
-            elif args.dry_run:
-                with AICache(Path(args.ai_cache), readonly=True) as cache:
+                print("Dry run: nothing is sent and no deck is written.")
+            else:
+                with AICache(options.ai_cache, readonly=True) as cache:
                     ai_text, notes = dry_run_text(
-                        lemmas, db, cache, backend.model, budget.max_calls, lemmatizer, flags
+                        lemmas, db, cache, ai.model, max_calls, lemmatizer, flags
                     )
                 print(ai_text)
-                skipped = []
-            else:
-                with AICache(Path(args.ai_cache)) as cache:
-                    notes, skipped, report = make_notes_with_ai(
-                        lemmas,
-                        db,
-                        backend,
-                        cache,
-                        budget,
-                        lemmatizer,
-                        flags,
-                        before_paying=None if sound is None else sound.check,
-                    )
     except (FileNotFoundError, OutdatedDatabaseError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
-    except AIStopped as err:
-        print(f"error: {err}. {_WITHOUT_SENTENCES}", file=sys.stderr)
-        return 1
-    except (AICredentialsError, NoAudioError, SpendingError) as err:
-        print(f"error: {err}", file=sys.stderr)
-        return 1
-    if args.dry_run:
-        if args.no_ai:
-            print("Dry run: nothing is sent and no deck is written.")
-        if sound is not None:
-            unwritten = 0 if args.no_ai else sum(n.example is None for n in notes)
-            print(
-                audio_dry_run_text(
-                    plan_audio(notes, sound.service, sound.voice),
-                    AudioCache(Path(args.audio_cache)),
-                    sound.voice,
-                    args.max_tts_chars,
-                    sound.service.requests_per_minute,
-                    unwritten,
-                )
+    if sound is not None:
+        unwritten = 0 if options.no_ai else sum(n.example is None for n in notes)
+        print(
+            audio_dry_run_text(
+                plan_audio(notes, sound.service, sound.voice),
+                AudioCache(options.audio_cache),
+                sound.voice,
+                sound.chars.max_chars,
+                sound.service.requests_per_minute,
+                unwritten,
             )
-        return _print_spending(usage_text)
-    if skipped:
-        print(
-            f"Skipped {len(skipped)} words with no Wiktionary entry: {', '.join(skipped)}",
-            file=sys.stderr,
         )
-    if not notes and report is not None and report.left_out:
-        print(
-            f"error: the AI gave no valid sentence for any word: {_listed(report.left_out)}. "
-            f"{_WITHOUT_SENTENCES}",
-            file=sys.stderr,
-        )
-        return 1
-    if not notes:
-        print("error: no notes to write", file=sys.stderr)
-        return 1
-    media: list[Path] = []
-    audio: tuple[SynthOutcome, CharBudget] | None = None
-    if args.no_ai:
-        print(f"No sentences (--no-ai): {_NO_AI_WARNING}", file=sys.stderr)
-    if sound is None:
-        print(f"No audio (--no-audio). {_BLANK_AUDIO_WARNING}", file=sys.stderr)
-    else:
-        try:
-            media, outcome, chars = sound.add_to(notes)
-        except (NoAudioError, SpendingError) as err:
-            print(f"error: {err}", file=sys.stderr)
-            return 1
-        audio = outcome, chars
-    try:
-        count = write_apkg(notes, Path(args.out), args.deck_name, media, autoplay=args.autoplay)
-    except (OSError, sqlite3.Error) as err:  # genanki puts the deck together in a database
-        print(
-            f"error: the deck couldn't be saved to {args.out} ({err}). Any existing file was left "
-            "alone. Finished sentences and clips are kept, so you can run it again",
-            file=sys.stderr,
-        )
-        return 1
-    ambiguous = sum(n.ambiguous for n in notes)
-    resolved = sum(n.ai_resolved for n in notes)
-    examples = sum(n.example is not None for n in notes)
-    print(
-        f"Wrote {count} notes to {args.out} ({ambiguous} tagged ambiguous, "
-        f"{resolved} tagged ai-resolved-ambiguity, {examples} with an example sentence)"
-    )
-    if report is not None:
-        _report_ai(report, budget)
-    if sound is not None and audio is not None:
-        print(f"Voice: {sound.voice}; {len(media)} audio file(s) in the deck")
-        _report_synth(*audio)
-    if report is not None or audio is not None:
-        _print_spending(usage_text)
-    if report is not None and report.left_out:  # last, so that it isn't missed
-        print(
-            f"Left out of the deck, because the AI gave no valid sentence: "
-            f"{_listed(report.left_out)}. If they are already in Anki, those cards aren't changed. "
-            "Run it again to ask for them again.",
-            file=sys.stderr,
-        )
-    return 0
+    return _print_spending(usage_text)
 
 
 def _folder_error(err: FolderError) -> int:
@@ -585,6 +441,43 @@ def _cmd_audio_sample(args: argparse.Namespace, tts_backend: VoiceService | None
     return 0 if written == len(samples) else 1
 
 
+def _cmd_web(args: argparse.Namespace) -> int:
+    try:
+        with WiktionaryDB(Path(args.db)):
+            pass
+    except (FileNotFoundError, OutdatedDatabaseError) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    try:
+        sock = listen(args.port)
+    except OSError as err:
+        print(
+            f"error: port {args.port} can't be used ({err.strerror}). If the page is already "
+            f"running, open http://localhost:{args.port}. If not, choose another with --port",
+            file=sys.stderr,
+        )
+        return 1
+    with sock:
+        try:
+            workshop = Workshop(
+                db=Path(args.db),
+                ai_cache=Path(args.ai_cache),
+                audio_cache=Path(args.audio_cache),
+            )
+        except AlreadyRunning:
+            print("error: the page is already running, on another port", file=sys.stderr)
+            return 1
+        url = f"http://localhost:{sock.getsockname()[1]}"
+        print(f"The page is at {url}\nLeave this window open. Press Ctrl-C to stop.", flush=True)
+        if not args.no_browser:
+            threading.Thread(target=open_browser, args=(url,), daemon=True).start()
+        server = server_for(create_app(workshop, sock.getsockname()[1]))
+        with contextlib.suppress(KeyboardInterrupt):
+            server.run(sockets=[sock])
+    print("Stopped.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ankimaker", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -671,6 +564,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_audio_limits(p)
     p.set_defaults(func=_cmd_audio_sample)
+
+    p = sub.add_parser("web", help="open the web page, which only this computer can reach")
+    p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"default {DEFAULT_PORT}")
+    p.add_argument("--no-browser", action="store_true", help="don't open a browser")
+    p.add_argument("--db", default=str(DEFAULT_DB_PATH), help="database path")
+    p.add_argument(
+        "--ai-cache", default=str(DEFAULT_CACHE_PATH), help="AI result cache (SQLite) path"
+    )
+    p.add_argument("--audio-cache", default=str(DEFAULT_AUDIO_DIR), help="folder of cached MP3s")
+    p.set_defaults(func=_cmd_web)
     return parser
 
 

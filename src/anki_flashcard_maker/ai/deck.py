@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from anki_flashcard_maker.ai.batch import BatchOutcome, CallBudget, plan_payloads, run_batched
 from anki_flashcard_maker.ai.cache import JSON, AICache, cache_key
@@ -31,6 +32,10 @@ from anki_flashcard_maker.wiktionary.lookup import WiktionaryDB
 class AIStopped(Exception):
     """The AI failed or the call cap was reached, so there should be no deck (D58)."""
 
+    def __init__(self, message: str, kind: Literal["failed", "cap"]) -> None:
+        super().__init__(message)
+        self.kind = kind
+
 
 @dataclass(slots=True)
 class AIReport:
@@ -52,17 +57,19 @@ class FilterFlags:
 
 def _require_finished(outcome: BatchOutcome, budget: CallBudget, what: str) -> None:
     if outcome.call_error is not None:
-        raise AIStopped(f"the AI isn't working ({outcome.call_error})")
+        raise AIStopped(f"the AI isn't working ({outcome.call_error})", "failed")
     if outcome.capped:
         raise AIStopped(
             f"--max-api-calls {budget.max_calls} was reached with {len(outcome.capped)} {what} "
-            "still to do"
+            "still to do",
+            "cap",
         )
 
 
-def _cached_choices(
+def cached_choices(
     keyed: Sequence[tuple[OccurrenceKey, JSON]], cache: AICache, model: str
 ) -> dict[OccurrenceKey, str]:
+    """The readings the AI has already chosen."""
     choices: dict[OccurrenceKey, str] = {}
     for key, item in keyed:
         hit = cache.get(cache_key(RESOLVE_TASK.name, RESOLVE_TASK.prompt_version, model, item))
@@ -109,7 +116,7 @@ def make_notes_with_ai(
     outcome = run_batched(
         RESOLVE_TASK,
         [item for _, item in keyed],
-        checked(lambda: build(_cached_choices(keyed, cache, backend.model), only_certain=True)[0]),
+        checked(lambda: build(cached_choices(keyed, cache, backend.model), only_certain=True)[0]),
         cache,
         budget,
     )
@@ -152,7 +159,7 @@ def dry_run_text(
 
     # Ambiguous words not in the cache are assumed to take the top reading here.
     notes, _ = build_notes(
-        resolve_occurrences(lemmas, _cached_choices(keyed, cache, model)),
+        resolve_occurrences(lemmas, cached_choices(keyed, cache, model)),
         db,
         keep_stopwords=flags.keep_stopwords,
         keep_names=flags.keep_names,

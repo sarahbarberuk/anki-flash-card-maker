@@ -5,10 +5,12 @@ description = "Turn Russian text into Anki flashcards for beginners"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.25.0",
+    "fastapi>=0.168.5",
     "genanki>=0.13.1",
     "pymorphy3>=2.0",
     "pymorphy3-dicts-ru>=2.4",
     "python-dotenv>=1.2.4",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
